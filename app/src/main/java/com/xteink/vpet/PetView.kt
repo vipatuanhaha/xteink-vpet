@@ -10,6 +10,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
@@ -26,10 +29,34 @@ class PetView(
     var selectedCampVit: VitType = VitType.PWR
     var evoHintText: String = "EVO: --"
 
-    // Hiệu ứng đồ họa ngắn kiểu V-Pet / battle
     var battleBannerText: String? = null
     var battleHitFlash: Boolean = false
     var battleFlashSlot: Char? = null
+
+    var actionFxType: String? = null
+    var actionFxSlot: Char? = null
+    private var actionFxUntilMs: Long = 0L
+
+    private var animTick = 0
+    private val animHandler = Handler(Looper.getMainLooper())
+    private val animRunnable = object : Runnable {
+        override fun run() {
+            val now = SystemClock.uptimeMillis()
+            val hasActiveFx = actionFxType != null && now < actionFxUntilMs
+            if (!hasActiveFx && actionFxType != null) {
+                actionFxType = null
+                actionFxSlot = null
+                battleBannerText = null
+                battleHitFlash = false
+                battleFlashSlot = null
+            }
+            animTick = (animTick + 1) and 1
+            if (!infoDrawerOpen && !state.pets.values.all { it.manualSleep }) {
+                invalidate()
+            }
+            animHandler.postDelayed(this, if (hasActiveFx) 200L else 850L)
+        }
+    }
 
     private var downX = 0f
     private var downY = 0f
@@ -54,7 +81,6 @@ class PetView(
     private val tabRects = Pair(RectF(), RectF())
     private val closeInfoRect = RectF()
 
-    // Cache sprite 1-bit (giữ cả bản gốc và bản lật ngang)
     private val spriteCache = mutableMapOf<String, Bitmap?>()
     private val flippedCache = mutableMapOf<String, Bitmap?>()
 
@@ -92,6 +118,31 @@ class PetView(
         color = Color.BLACK
         textSize = 18f
         isAntiAlias = false
+    }
+
+    fun triggerActionFx(type: String, slot: Char, durationMs: Long = 700L) {
+        actionFxType = type
+        actionFxSlot = slot
+        actionFxUntilMs = SystemClock.uptimeMillis() + durationMs
+        if (type == "VS") {
+            battleBannerText = "BATTLE!"
+            battleHitFlash = true
+            battleFlashSlot = slot
+        }
+        animHandler.removeCallbacks(animRunnable)
+        animHandler.post(animRunnable)
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animHandler.removeCallbacks(animRunnable)
+        animHandler.postDelayed(animRunnable, 850L)
+    }
+
+    override fun onDetachedFromWindow() {
+        animHandler.removeCallbacks(animRunnable)
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -146,7 +197,6 @@ class PetView(
     }
 
     private fun drawLane(canvas: Canvas, w: Float, laneY: Float, a: PetSlot?, b: PetSlot?) {
-        // Nền đất 1-bit có vạch nhịp
         val groundY = laneY + 46f
         canvas.drawLine(12f, groundY, w - 12f, groundY, boldStrokePaint)
         var gx = 20f
@@ -155,12 +205,10 @@ class PetView(
             gx += 28f
         }
 
-        // Vẽ B trước rồi A để slot đang chọn nổi bật hơn khi giao nhau
         listOfNotNull(b, a).forEach { pet ->
             drawPetEntity(canvas, w, groundY, pet)
         }
 
-        // Tia va chạm nhỏ ở giữa khi đang flash đánh nhau
         if (battleHitFlash && a != null && b != null) {
             val midX = ((a.xNorm + b.xNorm) * 0.5f * w).coerceIn(48f, w - 48f)
             drawHitSpark(canvas, midX, groundY - 46f)
@@ -169,50 +217,57 @@ class PetView(
 
     private fun drawPetEntity(canvas: Canvas, w: Float, groundY: Float, pet: PetSlot) {
         val isActive = pet.slot == state.activeSlot
-        val spriteSize = if (isActive) 104f else 92f
-        val cx = (pet.xNorm * w).coerceIn(spriteSize * 0.5f + 16f, w - spriteSize * 0.5f - 16f)
+        val spriteSize = if (isActive) 108f else 96f
+        val idleBob = if (!pet.manualSleep && animTick == 1) 4f else 0f
+        val fxShift = when {
+            actionFxSlot != pet.slot -> 0f
+            actionFxType == "TRN" -> if (animTick == 0) 18f * pet.dir else -10f * pet.dir
+            actionFxType == "VS" -> (0.5f - pet.xNorm) * w * 0.25f
+            else -> 0f
+        }
+        val cx = (pet.xNorm * w + fxShift).coerceIn(spriteSize * 0.5f + 16f, w - spriteSize * 0.5f - 16f)
+        val effGround = groundY - idleBob
         val dst = RectF(
             cx - spriteSize * 0.5f,
-            groundY - spriteSize,
+            effGround - spriteSize,
             cx + spriteSize * 0.5f,
-            groundY
+            effGround
         )
 
-        // Khung chọn nhẹ cho pet đang active
         if (isActive) {
-            val pad = 5f
-            canvas.drawRect(
-                dst.left - pad,
-                dst.top - 18f,
-                dst.right + pad,
-                dst.bottom + 2f,
-                strokePaint
-            )
+            canvas.drawRect(dst.left - 4f, dst.top - 18f, dst.right + 4f, dst.bottom + 2f, strokePaint)
         }
 
-        // Nhãn slot + mũi tên hướng kiểu Digi-device (không che thân sprite)
         val dirArrow = if (pet.dir >= 0) "▶" else "◀"
         canvas.drawText("${pet.slot} $dirArrow", dst.left + 2f, dst.top - 4f, smallPaint)
 
         val faceRight = pet.dir >= 0
         val bmp = getSpriteBitmap(pet.speciesId, faceRight)
-        val invertForFlash = battleHitFlash && battleFlashSlot == pet.slot
+        val flashThis = battleHitFlash && battleFlashSlot == pet.slot
 
         if (bmp != null) {
-            if (invertForFlash) {
+            if (flashThis) {
                 canvas.drawRect(dst, fgPaint)
-                val inv = invertBitmap(bmp)
-                canvas.drawBitmap(inv, Rect(0, 0, inv.width, inv.height), dst, bitmapPaint)
-                inv.recycle()
             } else {
                 canvas.drawBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), dst, bitmapPaint)
             }
         } else {
-            // Fallback pixel 1-bit vẽ bằng code khi chưa có PNG trong assets/sprites/
-            drawProceduralPixelPet(canvas, dst, pet, faceRight, invertForFlash)
+            drawBlockFallback(canvas, dst, pet, faceRight, flashThis)
         }
 
-        // Dấu hiệu trạng thái (ngủ / đau / ốm) đặt gọn góc trên phải
+        if (actionFxSlot == pet.slot && actionFxType != null) {
+            val tag = when (actionFxType) {
+                "EAT" -> "NOM!"
+                "TRN" -> "POW!"
+                "CLN" -> "CLR!"
+                "MED" -> "HEAL"
+                "EVO" -> "EVO!"
+                "VS" -> "HIT!"
+                else -> actionFxType
+            }
+            canvas.drawText(tag ?: "", dst.left, dst.top - 24f, smallPaint)
+        }
+
         val statusTag = when {
             pet.injured -> "INJ"
             pet.sick -> "SCK"
@@ -227,7 +282,6 @@ class PetView(
             canvas.drawText(statusTag, badge.left + 5f, badge.bottom - 5f, p)
         }
 
-        // Phân trên lane (tối đa 4 cục)
         repeat(pet.poopCount.coerceAtMost(4)) { idx ->
             val px = (dst.right + 10f + idx * 18f).coerceAtMost(w - 22f)
             val py = groundY - 14f
@@ -236,81 +290,30 @@ class PetView(
         }
     }
 
-    private fun drawProceduralPixelPet(
+    private fun drawBlockFallback(
         canvas: Canvas,
         dst: RectF,
         pet: PetSlot,
         faceRight: Boolean,
         invert: Boolean
     ) {
-        val grid = 12
-        val cellW = dst.width() / grid
-        val cellH = dst.height() / grid
         val isDm = pet.speciesId.startsWith("dm_")
-
-        val bodyPaint = Paint().apply {
+        val radius = if (isDm) 0f else 12f
+        val outline = Paint().apply {
+            color = if (invert) Color.WHITE else Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            isAntiAlias = false
+        }
+        val fill = Paint().apply {
             color = if (invert) Color.WHITE else Color.BLACK
             style = Paint.Style.FILL
             isAntiAlias = false
         }
-        val eyePaint = Paint().apply {
-            color = if (invert) Color.BLACK else Color.WHITE
-            style = Paint.Style.FILL
-            isAntiAlias = false
-        }
-
-        if (invert) {
-            canvas.drawRect(dst, fgPaint)
-        }
-
-        // Thân pixel cơ bản khác nhau giữa DM (gọn/góc cạnh) và PK (tròn/đậm)
-        val rows = if (isDm) {
-            listOf(
-                "..##....##..",
-                ".##########.",
-                ".##########.",
-                "###..##..###",
-                "############",
-                ".##########.",
-                "..########..",
-                "..##....##..",
-                ".###....###."
-            )
-        } else {
-            listOf(
-                "...######...",
-                "..########..",
-                ".##########.",
-                ".###.##.###.",
-                "############",
-                "############",
-                ".##########.",
-                "..##....##..",
-                ".###....###."
-            )
-        }
-
-        val startRow = 2
-        rows.forEachIndexed { rIdx, line ->
-            for (cIdx in line.indices) {
-                val col = if (faceRight) cIdx else (line.length - 1 - cIdx)
-                if (line[col] == '#') {
-                    val l = dst.left + cIdx * cellW
-                    val t = dst.top + (startRow + rIdx) * cellH
-                    canvas.drawRect(l, t, l + cellW, t + cellH, bodyPaint)
-                }
-            }
-        }
-
-        // Mắt (nhắm khi ngủ)
-        val eyeCol = if (faceRight) 7 else 4
-        val eyeTop = dst.top + (startRow + 3) * cellH
-        val eyeLeft = dst.left + eyeCol * cellW
-        if (pet.manualSleep) {
-            canvas.drawRect(eyeLeft, eyeTop + cellH * 0.4f, eyeLeft + cellW * 1.4f, eyeTop + cellH * 0.7f, eyePaint)
-        } else {
-            canvas.drawRect(eyeLeft, eyeTop, eyeLeft + cellW * 1.1f, eyeTop + cellH * 1.3f, eyePaint)
-        }
+        if (invert) canvas.drawRect(dst, fgPaint)
+        canvas.drawRoundRect(dst, radius, radius, outline)
+        val eyeX = if (faceRight) dst.right - 22f else dst.left + 10f
+        canvas.drawRect(eyeX, dst.top + 22f, eyeX + 12f, dst.top + 34f, fill)
     }
 
     private fun drawHitSpark(canvas: Canvas, cx: Float, cy: Float) {
@@ -350,42 +353,33 @@ class PetView(
             context.assets.open("sprites/$speciesId.png").use { BitmapFactory.decodeStream(it) }
         }.getOrNull()
 
-        val result = raw?.let { toOneBit(it) }
+        val result = raw?.let { quantize4Shades(it) }
         raw?.recycle()
         spriteCache[speciesId] = result
         return result
     }
 
-    private fun toOneBit(src: Bitmap, threshold: Int = 140): Bitmap {
+    private fun quantize4Shades(src: Bitmap): Bitmap {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(src.width * src.height)
         src.getPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
         for (i in pixels.indices) {
             val c = pixels[i]
             val a = (c ushr 24) and 0xFF
-            if (a < 64) {
+            if (a < 48) {
                 pixels[i] = Color.TRANSPARENT
             } else {
                 val r = (c ushr 16) and 0xFF
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
                 val lum = (r * 299 + g * 587 + b * 114) / 1000
-                pixels[i] = if (lum < threshold) Color.BLACK else Color.WHITE
-            }
-        }
-        out.setPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
-        return out
-    }
-
-    private fun invertBitmap(src: Bitmap): Bitmap {
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(src.width * src.height)
-        src.getPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val a = (c ushr 24) and 0xFF
-            if (a >= 64) {
-                pixels[i] = Color.argb(a, 255 - ((c ushr 16) and 0xFF), 255 - ((c ushr 8) and 0xFF), 255 - (c and 0xFF))
+                val shade = when {
+                    lum < 68 -> 0
+                    lum < 140 -> 115
+                    lum < 205 -> 195
+                    else -> 255
+                }
+                pixels[i] = Color.argb(255, shade, shade, shade)
             }
         }
         out.setPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
@@ -470,34 +464,34 @@ class PetView(
         val cx = r.centerX()
         val cy = r.top + 22f
         when (index) {
-            0 -> { // EAT: tô ăn
+            0 -> {
                 canvas.drawRect(cx - 12f, cy - 2f, cx + 12f, cy + 8f, fgPaint)
                 canvas.drawLine(cx - 8f, cy - 8f, cx - 8f, cy - 4f, strokePaint)
                 canvas.drawLine(cx + 8f, cy - 8f, cx + 8f, cy - 4f, strokePaint)
             }
-            1 -> { // CLN: chổi/dọn
+            1 -> {
                 canvas.drawLine(cx - 10f, cy - 9f, cx + 10f, cy + 2f, boldStrokePaint)
                 canvas.drawRect(cx - 12f, cy + 1f, cx + 2f, cy + 10f, fgPaint)
             }
-            2 -> { // MED: dấu cộng y tế
+            2 -> {
                 canvas.drawRect(cx - 3f, cy - 10f, cx + 3f, cy + 10f, fgPaint)
                 canvas.drawRect(cx - 10f, cy - 3f, cx + 10f, cy + 3f, fgPaint)
             }
-            3 -> { // TRN: tạ/luyện tập
+            3 -> {
                 canvas.drawRect(cx - 12f, cy - 7f, cx - 7f, cy + 7f, fgPaint)
                 canvas.drawRect(cx + 7f, cy - 7f, cx + 12f, cy + 7f, fgPaint)
                 canvas.drawRect(cx - 7f, cy - 2f, cx + 7f, cy + 2f, fgPaint)
             }
-            4 -> { // VS: kiếm chéo
+            4 -> {
                 canvas.drawLine(cx - 10f, cy - 9f, cx + 10f, cy + 9f, boldStrokePaint)
                 canvas.drawLine(cx + 10f, cy - 9f, cx - 10f, cy + 9f, boldStrokePaint)
             }
-            5 -> { // ZZZ: ngủ
+            5 -> {
                 canvas.drawLine(cx - 9f, cy - 7f, cx + 8f, cy - 7f, strokePaint)
                 canvas.drawLine(cx + 8f, cy - 7f, cx - 9f, cy + 7f, strokePaint)
                 canvas.drawLine(cx - 9f, cy + 7f, cx + 9f, cy + 7f, strokePaint)
             }
-            6 -> { // EVO: mũi tên lên
+            6 -> {
                 val p = Path().apply {
                     moveTo(cx, cy - 11f)
                     lineTo(cx + 11f, cy + 2f)
@@ -510,7 +504,7 @@ class PetView(
                 }
                 canvas.drawPath(p, fgPaint)
             }
-            else -> { // CLR: vòng làm mới
+            else -> {
                 canvas.drawArc(RectF(cx - 10f, cy - 10f, cx + 10f, cy + 10f), 30f, 290f, false, boldStrokePaint)
             }
         }
