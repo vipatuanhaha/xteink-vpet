@@ -1,14 +1,106 @@
 [
   {
-    "id": "Botamon",
+    "id": "botamon",
     "name": "Botamon",
-    "power": 35,
-    "art": [
-      "........", "........", "........", "........",
-      "........", "......##", "....####", "...#####",
-      "..######", "..###.##", "..######", "...#####",
-      "....####", ".....###", "........", "........"
+    "stage": "BABY",
+    "power": 5,
+    "sleepTime": "20:00",
+    "evolve": ["Koromon"],
+    "evoRules": [
+      { "to": "Koromon", "minAgeMin": 10, "maxCareMistakes": 99, "minWins": 0 }
     ],
-    "evolve": []
+    "art": [
+      "........",
+      "......##",
+      "....####",
+      "...#####",
+      "..######",
+      "..###.##",
+      "..######",
+      "...#####"
+    ]
+  },
+  {
+    "id": "koromon",
+    "name": "Koromon",
+    "stage": "CHILD",
+    "power": 12,
+    "sleepTime": "20:00",
+    "evolve": ["Agumon", "Gabumon"],
+    "evoRules": [
+      { "to": "Agumon", "minAgeMin": 20, "maxCareMistakes": 3, "minWins": 0 },
+      { "to": "Gabumon", "minAgeMin": 20, "maxCareMistakes": 99, "minWins": 0 }
+    ],
+    "art": [
+      "..####..",
+      ".######.",
+      "########",
+      "##.##.##",
+      "########",
+      ".######.",
+      "..#..#..",
+      ".##..##."
+    ]
+  },
+  {
+    "id": "agumon",
+    "name": "Agumon",
+    "stage": "ADULT",
+    "power": 25,
+    "sleepTime": "21:00",
+    "evolve": ["Greymon"],
+    "evoRules": [
+      { "to": "Greymon", "minAgeMin": 40, "maxCareMistakes": 5, "minWins": 2 }
+    ],
+    "art": [
+      "....###.",
+      "...#####",
+      "...##.##",
+      "...#####",
+      "..######",
+      ".##.##.#",
+      "###..###",
+      ".##...##"
+    ]
+  },
+  {
+    "id": "gabumon",
+    "name": "Gabumon",
+    "stage": "ADULT",
+    "power": 24,
+    "sleepTime": "21:00",
+    "evolve": ["Greymon"],
+    "evoRules": [
+      { "to": "Greymon", "minAgeMin": 40, "maxCareMistakes": 99, "minWins": 1 }
+    ],
+    "art": [
+      "..####..",
+      ".##..##.",
+      ".######.",
+      "..#####.",
+      ".#######",
+      "##.##.##",
+      ".######.",
+      "..#..#.."
+    ]
+  },
+  {
+    "id": "greymon",
+    "name": "Greymon",
+    "stage": "PERFECT",
+    "power": 45,
+    "sleepTime": "22:00",
+    "evolve": ["Botamon"],
+    "evoRules": [],
+    "art": [
+      ".######.",
+      "##.##.##",
+      "########",
+      ".######.",
+      "########",
+      "##.##.##",
+      "###..###",
+      ".##..##."
+    ]
   }
 ]
