@@ -351,3 +351,16 @@ when (action) {
         petView.triggerActionFx("VS", state.activeSlot, 1100L)
     }
 }
+private fun applyActionFx(action: String) {
+    when (action) {
+        "FEED", "CAMP_FEED" -> petView.triggerActionFx("EAT", state.activeSlot, 700L)
+        "CLEAN" -> petView.triggerActionFx("CLN", state.activeSlot, 700L)
+        "MED", "CAMP_MED" -> petView.triggerActionFx("MED", state.activeSlot, 700L)
+        "TRAIN" -> petView.triggerActionFx("TRN", state.activeSlot, 900L)
+        "EVO" -> petView.triggerActionFx("EVO", state.activeSlot, 900L)
+        "MODE_TEAM", "MODE_WILD", "MODE_TOWER" -> {
+            petView.battleFlashSlot = if (state.activeSlot == 'A') 'B' else 'A'
+            petView.triggerActionFx("VS", state.activeSlot, 1100L)
+        }
+    }
+}
