@@ -9,7 +9,7 @@ MONSTERS_PATH = ROOT / "app/src/main/assets/monsters.json"
 PK_DIR = ROOT / "app/src/main/assets/sprites/pk"
 DM_DIR = ROOT / "app/src/main/assets/sprites/dm"
 
-PK_GRAY_URL = (
+PK_PRIMARY_URL = (
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/"
     "versions/generation-i/red-blue/gray/{dex}.png"
 )
@@ -24,7 +24,7 @@ def download(url: str, dest: pathlib.Path) -> bool:
         req = urllib.request.Request(url, headers={"User-Agent": "xteink-vpet-ci/1.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = resp.read()
-        if not data:
+        if len(data) < 64:
             return False
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
@@ -48,12 +48,10 @@ def main() -> int:
         source = spec.get("source", "")
         if source == "PK":
             dex = spec.get("dexId")
-            if not dex:
-                continue
             out = PK_DIR / f"{species_id}.png"
-            if out.exists():
+            if not dex or out.exists():
                 continue
-            ok = download(PK_GRAY_URL.format(dex=dex), out) or download(
+            ok = download(PK_PRIMARY_URL.format(dex=dex), out) or download(
                 PK_FALLBACK_URL.format(dex=dex), out
             )
             print(f"[PK] {species_id} (#{dex}): {'OK' if ok else 'SKIP'}")
