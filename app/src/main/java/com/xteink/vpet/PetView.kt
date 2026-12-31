@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
 
 class PetView(
     context: Context,
@@ -17,6 +18,8 @@ class PetView(
     var showModeBar: Boolean = false
     var infoDrawerOpen: Boolean = false
     var infoTabSlot: Char = 'A'
+    var selectedCampVit: VitType = VitType.PWR
+    var evoHintText: String = "EVO: --"
 
     private var downX = 0f
     private var downY = 0f
@@ -28,12 +31,22 @@ class PetView(
     )
     private val dockRects = List(8) { RectF() }
     private val modeRects = List(3) { RectF() }
-    private val campRects = List(3) { RectF() } // FEED, MED, VIT
-    private val tabRects = Pair(RectF(), RectF()) // [A], [B]
+    private val campRects = List(3) { RectF() }
+    private val vitCycleRect = RectF()
+    private val campVitUseRect = RectF()
+    private val campExitRect = RectF()
+    private val campAbandonRect = RectF()
+    private val tabRects = Pair(RectF(), RectF())
     private val closeInfoRect = RectF()
 
-    private val bgPaint = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
-    private val fgPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+    private val bgPaint = Paint().apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val fgPaint = Paint().apply {
+        color = Color.BLACK
+        style = Paint.Style.FILL
+    }
     private val strokePaint = Paint().apply {
         color = Color.BLACK
         style = Paint.Style.STROKE
@@ -61,16 +74,19 @@ class PetView(
 
         val topH = 44f
         val dockH = 64f
+        val hasCamp = state.towerActive && state.towerCampOpen
+        val extraBottom = if (hasCamp) 106f else 58f
         val laneTop = topH + 16f
-        val laneBottom = h - dockH - 58f
+        val laneBottom = (h - dockH - extraBottom).coerceAtLeast(laneTop + 70f)
         val laneY = (laneTop + laneBottom) * 0.5f
 
         drawTopBar(canvas, w, topH)
         drawLane(canvas, w, laneY, state.pets['A'], state.pets['B'])
-        drawNoteLine(canvas, w, laneBottom + 6f)
+        drawNoteLine(canvas, laneBottom + 6f)
 
-        if (state.towerActive && state.towerCampOpen) {
+        if (hasCamp) {
             drawCampBar(canvas, w, laneBottom + 28f)
+            drawCampVitAndExitBar(canvas, w, laneBottom + 68f)
         } else if (showModeBar) {
             drawModeBar(canvas, w, laneBottom + 28f)
         }
@@ -121,36 +137,34 @@ class PetView(
         }
     }
 
-    private fun drawNoteLine(canvas: Canvas, w: Float, y: Float) {
-        val line = state.lastNote.take(54)
-        canvas.drawText(line, 12f, y + 18f, smallPaint)
+    private fun drawNoteLine(canvas: Canvas, y: Float) {
+        canvas.drawText(state.lastNote.take(54), 12f, y + 18f, smallPaint)
     }
 
     private fun drawModeBar(canvas: Canvas, w: Float, y: Float) {
-        val modes = listOf("MODE_TEAM", "MODE_WILD", "MODE_TOWER")
         val labels = listOf("VS TEAM", "VS WILD", "TOWER")
         val gap = 8f
         val bw = (w - gap * 4) / 3f
-        modes.forEachIndexed { i, _ ->
+        labels.forEachIndexed { i, label ->
             val r = modeRects[i]
             val l = gap + i * (bw + gap)
             r.set(l, y, l + bw, y + 36f)
             canvas.drawRect(r, strokePaint)
-            val tw = smallPaint.measureText(labels[i])
-            canvas.drawText(labels[i], r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
+            val tw = smallPaint.measureText(label)
+            canvas.drawText(label, r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
         }
     }
 
     private fun drawCampBar(canvas: Canvas, w: Float, y: Float) {
         val used = state.towerCampUsed
-        val items = listOf(
-            "CAMP_FEED" to "F ${used.feed}/3",
-            "CAMP_MED" to "M ${used.med}/3",
-            "CAMP_NEXT" to "NEXT FL${state.towerFloor}"
+        val labels = listOf(
+            "F ${used.feed}/3",
+            "M ${used.med}/3",
+            "NEXT FL${state.towerFloor}"
         )
         val gap = 8f
         val bw = (w - gap * 4) / 3f
-        items.forEachIndexed { i, (_, label) ->
+        labels.forEachIndexed { i, label ->
             val r = campRects[i]
             val l = gap + i * (bw + gap)
             r.set(l, y, l + bw, y + 36f)
@@ -158,6 +172,29 @@ class PetView(
             val tw = smallPaint.measureText(label)
             canvas.drawText(label, r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
         }
+    }
+
+    private fun drawCampVitAndExitBar(canvas: Canvas, w: Float, y: Float) {
+        val stock = state.vitStock[selectedCampVit] ?: 0
+        val used = state.towerCampUsed.vit[selectedCampVit] ?: 0
+        val gap = 6f
+        val bw = (w - gap * 5) / 4f
+
+        vitCycleRect.set(gap, y, gap + bw, y + 32f)
+        campVitUseRect.set(gap * 2 + bw, y, gap * 2 + bw * 2, y + 32f)
+        campExitRect.set(gap * 3 + bw * 2, y, gap * 3 + bw * 3, y + 32f)
+        campAbandonRect.set(gap * 4 + bw * 3, y, gap * 4 + bw * 4, y + 32f)
+
+        fun box(r: RectF, txt: String) {
+            canvas.drawRect(r, strokePaint)
+            val tw = smallPaint.measureText(txt)
+            canvas.drawText(txt, r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
+        }
+
+        box(vitCycleRect, "V-${selectedCampVit.name.first()}:$stock")
+        box(campVitUseRect, "USE $used/3")
+        box(campExitRect, "SAVE")
+        box(campAbandonRect, "RESET")
     }
 
     private fun drawDock(canvas: Canvas, w: Float, h: Float, dockH: Float) {
@@ -201,6 +238,7 @@ class PetView(
         val v = state.vitStock
         say("VIT(99): P:${v[VitType.PWR]} S:${v[VitType.SPD]} D:${v[VitType.DEF]} H:${v[VitType.HP]} L:${v[VitType.LUC]} C:${v[VitType.CAL]}")
         say("TOWER WK:${state.towerWeekKey}  CLAIMED:${state.towerClaimedFloors.size}")
+        say(evoHintText)
     }
 
     private fun drawTab(canvas: Canvas, r: RectF, label: String, selected: Boolean) {
@@ -222,8 +260,7 @@ class PetView(
                 val dy = event.y - downY
                 val dt = event.eventTime - downTime
 
-                // Vuốt từ mép trái mở Info Drawer
-                if (!infoDrawerOpen && downX < 48f && dx > 70f && kotlin.math.abs(dy) < 60f) {
+                if (!infoDrawerOpen && downX < 48f && dx > 70f && abs(dy) < 60f) {
                     infoDrawerOpen = true
                     invalidate()
                     return true
@@ -232,30 +269,69 @@ class PetView(
                 if (infoDrawerOpen) {
                     when {
                         tabRects.first.contains(event.x, event.y) -> {
-                            infoTabSlot = 'A'; state.activeSlot = 'A'; invalidate()
+                            infoTabSlot = 'A'
+                            state.activeSlot = 'A'
+                            invalidate()
                         }
                         tabRects.second.contains(event.x, event.y) -> {
-                            infoTabSlot = 'B'; state.activeSlot = 'B'; invalidate()
+                            infoTabSlot = 'B'
+                            state.activeSlot = 'B'
+                            invalidate()
                         }
                         closeInfoRect.contains(event.x, event.y) || dx < -70f -> {
-                            infoDrawerOpen = false; invalidate()
+                            infoDrawerOpen = false
+                            invalidate()
                         }
                     }
                     return true
                 }
 
-                if (dt < 500L && kotlin.math.abs(dx) < 28f && kotlin.math.abs(dy) < 28f) {
+                if (dt < 500L && abs(dx) < 28f && abs(dy) < 28f) {
                     if (state.towerActive && state.towerCampOpen) {
                         when {
-                            campRects[0].contains(event.x, event.y) -> { onAction("CAMP_FEED"); return true }
-                            campRects[1].contains(event.x, event.y) -> { onAction("CAMP_MED"); return true }
-                            campRects[2].contains(event.x, event.y) -> { onAction("CAMP_NEXT"); return true }
+                            campRects[0].contains(event.x, event.y) -> {
+                                onAction("CAMP_FEED")
+                                return true
+                            }
+                            campRects[1].contains(event.x, event.y) -> {
+                                onAction("CAMP_MED")
+                                return true
+                            }
+                            campRects[2].contains(event.x, event.y) -> {
+                                onAction("CAMP_NEXT")
+                                return true
+                            }
+                            vitCycleRect.contains(event.x, event.y) -> {
+                                onAction("CAMP_VIT_NEXT")
+                                return true
+                            }
+                            campVitUseRect.contains(event.x, event.y) -> {
+                                onAction("CAMP_VIT_USE")
+                                return true
+                            }
+                            campExitRect.contains(event.x, event.y) -> {
+                                onAction("CAMP_SAVE")
+                                return true
+                            }
+                            campAbandonRect.contains(event.x, event.y) -> {
+                                onAction("CAMP_ABANDON")
+                                return true
+                            }
                         }
                     } else if (showModeBar) {
                         when {
-                            modeRects[0].contains(event.x, event.y) -> { onAction("MODE_TEAM"); return true }
-                            modeRects[1].contains(event.x, event.y) -> { onAction("MODE_WILD"); return true }
-                            modeRects[2].contains(event.x, event.y) -> { onAction("MODE_TOWER"); return true }
+                            modeRects[0].contains(event.x, event.y) -> {
+                                onAction("MODE_TEAM")
+                                return true
+                            }
+                            modeRects[1].contains(event.x, event.y) -> {
+                                onAction("MODE_WILD")
+                                return true
+                            }
+                            modeRects[2].contains(event.x, event.y) -> {
+                                onAction("MODE_TOWER")
+                                return true
+                            }
                         }
                     }
 
@@ -270,50 +346,4 @@ class PetView(
         }
         return super.onTouchEvent(event)
     }
-}
-// Thêm vào trường của PetView:
-var selectedCampVit: VitType = VitType.PWR
-private val vitCycleRect = RectF()
-private val campVitUseRect = RectF()
-private val campExitRect = RectF()
-private val campAbandonRect = RectF()
-var evoHintText: String = "EVO: --"
-
-// Gọi trong onDraw() ngay sau drawCampBar():
-if (state.towerActive && state.towerCampOpen) {
-    drawCampVitAndExitBar(canvas, w, laneBottom + 68f)
-}
-
-private fun drawCampVitAndExitBar(canvas: Canvas, w: Float, y: Float) {
-    val stock = state.vitStock[selectedCampVit] ?: 0
-    val used = state.towerCampUsed.vit[selectedCampVit] ?: 0
-    val gap = 6f
-    val bw = (w - gap * 5) / 4f
-
-    vitCycleRect.set(gap, y, gap + bw, y + 32f)
-    campVitUseRect.set(gap * 2 + bw, y, gap * 2 + bw * 2, y + 32f)
-    campExitRect.set(gap * 3 + bw * 2, y, gap * 3 + bw * 3, y + 32f)
-    campAbandonRect.set(gap * 4 + bw * 3, y, gap * 4 + bw * 4, y + 32f)
-
-    fun box(r: RectF, txt: String) {
-        canvas.drawRect(r, strokePaint)
-        val tw = smallPaint.measureText(txt)
-        canvas.drawText(txt, r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
-    }
-
-    box(vitCycleRect, "V-${selectedCampVit.name.first()}:$stock")
-    box(campVitUseRect, "USE $used/3")
-    box(campExitRect, "SAVE")
-    box(campAbandonRect, "RESET")
-}
-
-// Trong drawInfoDrawer(), thêm 1 dòng sau VIT(99):
-say(evoHintText)
-
-// Trong onTouchEvent() khi towerActive && towerCampOpen:
-when {
-    vitCycleRect.contains(event.x, event.y) -> { onAction("CAMP_VIT_NEXT"); return true }
-    campVitUseRect.contains(event.x, event.y) -> { onAction("CAMP_VIT_USE"); return true }
-    campExitRect.contains(event.x, event.y) -> { onAction("CAMP_SAVE"); return true }
-    campAbandonRect.contains(event.x, event.y) -> { onAction("CAMP_ABANDON"); return true }
 }
