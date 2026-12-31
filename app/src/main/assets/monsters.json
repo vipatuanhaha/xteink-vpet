@@ -54,5 +54,23 @@
     "baseLv": 22,
     "dexId": 3,
     "evolutions": []
+  },
+  "pk_pikachu": {
+    "name": "PIKACHU",
+    "source": "PK",
+    "stage": 2,
+    "baseLv": 6,
+    "dexId": 25,
+    "evolutions": [
+      { "to": "pk_raichu", "minAgeSec": 129600, "minLv": 16, "minWins": 5 }
+    ]
+  },
+  "pk_raichu": {
+    "name": "RAICHU",
+    "source": "PK",
+    "stage": 3,
+    "baseLv": 18,
+    "dexId": 26,
+    "evolutions": []
   }
 }
