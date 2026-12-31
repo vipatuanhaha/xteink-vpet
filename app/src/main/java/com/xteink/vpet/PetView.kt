@@ -271,3 +271,49 @@ class PetView(
         return super.onTouchEvent(event)
     }
 }
+// Thêm vào trường của PetView:
+var selectedCampVit: VitType = VitType.PWR
+private val vitCycleRect = RectF()
+private val campVitUseRect = RectF()
+private val campExitRect = RectF()
+private val campAbandonRect = RectF()
+var evoHintText: String = "EVO: --"
+
+// Gọi trong onDraw() ngay sau drawCampBar():
+if (state.towerActive && state.towerCampOpen) {
+    drawCampVitAndExitBar(canvas, w, laneBottom + 68f)
+}
+
+private fun drawCampVitAndExitBar(canvas: Canvas, w: Float, y: Float) {
+    val stock = state.vitStock[selectedCampVit] ?: 0
+    val used = state.towerCampUsed.vit[selectedCampVit] ?: 0
+    val gap = 6f
+    val bw = (w - gap * 5) / 4f
+
+    vitCycleRect.set(gap, y, gap + bw, y + 32f)
+    campVitUseRect.set(gap * 2 + bw, y, gap * 2 + bw * 2, y + 32f)
+    campExitRect.set(gap * 3 + bw * 2, y, gap * 3 + bw * 3, y + 32f)
+    campAbandonRect.set(gap * 4 + bw * 3, y, gap * 4 + bw * 4, y + 32f)
+
+    fun box(r: RectF, txt: String) {
+        canvas.drawRect(r, strokePaint)
+        val tw = smallPaint.measureText(txt)
+        canvas.drawText(txt, r.centerX() - tw * 0.5f, r.centerY() + 6f, smallPaint)
+    }
+
+    box(vitCycleRect, "V-${selectedCampVit.name.first()}:$stock")
+    box(campVitUseRect, "USE $used/3")
+    box(campExitRect, "SAVE")
+    box(campAbandonRect, "RESET")
+}
+
+// Trong drawInfoDrawer(), thêm 1 dòng sau VIT(99):
+say(evoHintText)
+
+// Trong onTouchEvent() khi towerActive && towerCampOpen:
+when {
+    vitCycleRect.contains(event.x, event.y) -> { onAction("CAMP_VIT_NEXT"); return true }
+    campVitUseRect.contains(event.x, event.y) -> { onAction("CAMP_VIT_USE"); return true }
+    campExitRect.contains(event.x, event.y) -> { onAction("CAMP_SAVE"); return true }
+    campAbandonRect.contains(event.x, event.y) -> { onAction("CAMP_ABANDON"); return true }
+}
