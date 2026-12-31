@@ -12,7 +12,9 @@ import kotlin.random.Random
 class MainActivity : AppCompatActivity() {
 
     private lateinit var petView: PetView
+    private lateinit var catalog: MonsterCatalog
     private lateinit var state: CareState
+
     private val stateFile by lazy { File(filesDir, "vpet_state.json") }
     private val handler = Handler(Looper.getMainLooper())
     private val rng = Random.Default
@@ -21,6 +23,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             val now = System.currentTimeMillis() / 1000L
             TimeEngine.tick(state, now)
+            syncEvoHint()
             petView.invalidate()
             saveState()
             handler.postDelayed(this, 5_000L)
@@ -29,13 +32,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        catalog = MonsterCatalog.fromAssets(this)
         state = loadState()
+
         val now = System.currentTimeMillis() / 1000L
         TimeEngine.tick(state, now)
 
         petView = PetView(this) { cmd -> handleCommand(cmd) }.apply {
             state = this@MainActivity.state
+            infoTabSlot = this@MainActivity.state.activeSlot
         }
+        syncEvoHint()
         setContentView(petView)
     }
 
@@ -43,6 +50,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         val now = System.currentTimeMillis() / 1000L
         TimeEngine.tick(state, now)
+        syncEvoHint()
         petView.invalidate()
         handler.removeCallbacks(loopRunnable)
         handler.postDelayed(loopRunnable, 5_000L)
@@ -54,6 +62,22 @@ class MainActivity : AppCompatActivity() {
         saveState()
     }
 
+    private fun syncEvoHint() {
+        val active = state.pets[state.activeSlot] ?: return
+        val rule = catalog.findEligibleEvolution(active)
+        petView.evoHintText = if (rule != null) {
+            "EVO READY -> ${rule.to.uppercase()}"
+        } else {
+            val spec = catalog.get(active.speciesId)
+            val next = spec?.evolutions?.firstOrNull()
+            if (next != null) {
+                "EVO REQ: ${next.minAgeSec / 60}m LV${next.minLv} W${next.minWins}"
+            } else {
+                "EVO: MAX / NONE"
+            }
+        }
+    }
+
     private fun handleCommand(cmd: String) {
         val now = System.currentTimeMillis() / 1000L
         val active = state.pets[state.activeSlot] ?: return
@@ -61,10 +85,15 @@ class MainActivity : AppCompatActivity() {
 
         when (cmd) {
             "FEED" -> {
-                if (sleeping) { state.lastNote = "SLEEPING"; break }
-                active.hunger = (active.hunger + 20).coerceAtMost(100)
-                if (rng.nextFloat() < 0.2f) active.poopCount = (active.poopCount + 1).coerceAtMost(4)
-                state.lastNote = "FED -> HGR ${active.hunger}%"
+                if (sleeping) {
+                    state.lastNote = "SLEEPING"
+                } else {
+                    active.hunger = (active.hunger + 20).coerceAtMost(100)
+                    if (rng.nextFloat() < 0.2f) {
+                        active.poopCount = (active.poopCount + 1).coerceAtMost(4)
+                    }
+                    state.lastNote = "FED -> HGR ${active.hunger}%"
+                }
             }
             "CLEAN" -> {
                 active.poopCount = 0
@@ -77,68 +106,125 @@ class MainActivity : AppCompatActivity() {
                 state.lastNote = "MED OK"
             }
             "TRAIN" -> {
-                if (sleeping) { state.lastNote = "SLEEPING"; break }
-                active.trainCount += 1
-                val ok = rng.nextFloat() < 0.72f
-                state.lastNote = if (ok) {
-                    "TRN " + TimeEngine.grantExpAndRoll(state, active, 12, 0.58f, 0.25f, rng)
+                if (sleeping) {
+                    state.lastNote = "SLEEPING"
                 } else {
-                    active.exp += 4
-                    "TRN MISS +4EXP"
+                    active.trainCount += 1
+                    val ok = rng.nextFloat() < 0.72f
+                    state.lastNote = if (ok) {
+                        "TRN " + TimeEngine.grantExpAndRoll(state, active, 12, 0.58f, 0.25f, rng)
+                    } else {
+                        active.exp += 4
+                        "TRN MISS +4EXP"
+                    }
                 }
             }
             "BATTLE" -> {
                 petView.showModeBar = !petView.showModeBar
-                state.lastNote = if (petView.showModeBar) "SELECT: TEAM / WILD / TOWER" else "READY"
+                state.lastNote = if (petView.showModeBar) {
+                    "SELECT: TEAM / WILD / TOWER"
+                } else {
+                    "READY"
+                }
             }
             "MODE_TEAM" -> {
                 petView.showModeBar = false
                 val otherSlot = if (state.activeSlot == 'A') 'B' else 'A'
                 val other = state.pets[otherSlot]
-                if (other == null) { state.lastNote = "NO PET $otherSlot"; break }
-                val aWins = active.powerScore() + rng.nextInt(15) >= other.powerScore() + rng.nextInt(15)
-                state.lastNote = if (aWins) {
-                    active.wins += 1
-                    "TEAM WIN " + TimeEngine.grantExpAndRoll(state, active, 10, 0.45f, 0.15f, rng)
+                if (other == null) {
+                    state.lastNote = "NO PET $otherSlot"
                 } else {
-                    "TEAM LOSE +4EXP"
+                    val aWins = active.powerScore() + rng.nextInt(15) >= other.powerScore() + rng.nextInt(15)
+                    state.lastNote = if (aWins) {
+                        active.wins += 1
+                        "TEAM WIN " + TimeEngine.grantExpAndRoll(state, active, 10, 0.45f, 0.15f, rng)
+                    } else {
+                        "TEAM LOSE +4EXP"
+                    }
                 }
             }
             "MODE_WILD" -> {
                 petView.showModeBar = false
-                if (sleeping || active.injured) { state.lastNote = "CANNOT FIGHT"; break }
-                state.lastNote = TimeEngine.resolveWildBattle(state, active, rng)
+                if (sleeping || active.injured) {
+                    state.lastNote = "CANNOT FIGHT"
+                } else {
+                    state.lastNote = TimeEngine.resolveWildBattle(state, active, rng)
+                }
             }
             "MODE_TOWER" -> {
                 petView.showModeBar = false
-                if (sleeping || active.injured) { state.lastNote = "CANNOT FIGHT"; break }
-                state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+                if (sleeping || active.injured) {
+                    state.lastNote = "CANNOT FIGHT"
+                } else {
+                    state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+                }
             }
             "CAMP_FEED" -> {
                 val ok = TimeEngine.useTowerCampItem(state, active, "FEED")
-                state.lastNote = if (ok) "CAMP FEED (${state.towerCampUsed.feed}/3)" else "CAMP FEED LIMIT"
+                state.lastNote = if (ok) {
+                    "CAMP FEED (${state.towerCampUsed.feed}/3)"
+                } else {
+                    "CAMP FEED LIMIT"
+                }
             }
             "CAMP_MED" -> {
                 val ok = TimeEngine.useTowerCampItem(state, active, "MED")
-                state.lastNote = if (ok) "CAMP MED (${state.towerCampUsed.med}/3)" else "CAMP MED LIMIT"
+                state.lastNote = if (ok) {
+                    "CAMP MED (${state.towerCampUsed.med}/3)"
+                } else {
+                    "CAMP MED LIMIT"
+                }
+            }
+            "CAMP_VIT_NEXT" -> {
+                val all = VitType.values()
+                val nextIdx = (all.indexOf(petView.selectedCampVit) + 1) % all.size
+                petView.selectedCampVit = all[nextIdx]
+                val stock = state.vitStock[petView.selectedCampVit] ?: 0
+                state.lastNote = "VIT PICK: ${petView.selectedCampVit.name} ($stock/99)"
+            }
+            "CAMP_VIT_USE" -> {
+                val v = petView.selectedCampVit
+                val ok = TimeEngine.useTowerCampItem(state, active, "VIT", v)
+                val used = state.towerCampUsed.vit[v] ?: 0
+                state.lastNote = if (ok) {
+                    "USED V-${v.name.first()} ($used/3)"
+                } else {
+                    "VIT LIMIT/EMPTY"
+                }
             }
             "CAMP_NEXT" -> {
+                if (sleeping || active.injured) {
+                    state.lastNote = "CANNOT FIGHT"
+                } else {
+                    state.towerCampOpen = false
+                    state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+                }
+            }
+            "CAMP_SAVE" -> {
+                state.lastNote = "TOWER SAVED FL${state.towerFloor}"
+            }
+            "CAMP_ABANDON" -> {
+                state.towerActive = false
                 state.towerCampOpen = false
-                state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+                state.towerFloor = 0
+                state.towerCampUsed.reset()
+                state.lastNote = "TOWER RESET (WEEK CLAIMS KEPT)"
             }
             "SLEEP" -> {
                 active.manualSleep = !active.manualSleep
                 state.lastNote = if (active.manualSleep) "MANUAL SLEEP" else "AWAKE"
             }
             "EVO" -> {
-                state.lastNote = "CHECK EVO IN INFO"
+                val result = catalog.applyEvolution(active)
+                state.lastNote = result
             }
             "REFRESH" -> {
-                // Xóa bóng mờ E Ink bằng 1 nhịp vẽ lại sạch
                 petView.postInvalidateOnAnimation()
                 state.lastNote = "E-INK CLEARED"
             }
         }
+
+        syncEvoHint()
         saveState()
         petView.invalidate()
     }
@@ -162,23 +248,30 @@ class MainActivity : AppCompatActivity() {
 
             val petsObj = JSONObject()
             state.pets.forEach { (slot, p) ->
-                petsObj.put(slot.toString(), JSONObject().apply {
-                    put("speciesId", p.speciesId)
-                    put("ageSec", p.ageSec)
-                    put("lv", p.lv)
-                    put("exp", p.exp)
-                    put("wins", p.wins)
-                    put("trainCount", p.trainCount)
-                    put("hunger", p.hunger)
-                    put("poopCount", p.poopCount)
-                    put("sick", p.sick)
-                    put("injured", p.injured)
-                    put("manualSleep", p.manualSleep)
-                    put("xNorm", p.xNorm)
-                    put("dir", p.dir)
-                    put("pwr", p.pwr); put("spd", p.spd); put("def", p.def)
-                    put("hp", p.hp); put("luc", p.luc); put("cal", p.cal)
-                })
+                petsObj.put(
+                    slot.toString(),
+                    JSONObject().apply {
+                        put("speciesId", p.speciesId)
+                        put("ageSec", p.ageSec)
+                        put("lv", p.lv)
+                        put("exp", p.exp)
+                        put("wins", p.wins)
+                        put("trainCount", p.trainCount)
+                        put("hunger", p.hunger)
+                        put("poopCount", p.poopCount)
+                        put("sick", p.sick)
+                        put("injured", p.injured)
+                        put("manualSleep", p.manualSleep)
+                        put("xNorm", p.xNorm)
+                        put("dir", p.dir)
+                        put("pwr", p.pwr)
+                        put("spd", p.spd)
+                        put("def", p.def)
+                        put("hp", p.hp)
+                        put("luc", p.luc)
+                        put("cal", p.cal)
+                    }
+                )
             }
             put("pets", petsObj)
         }
@@ -202,10 +295,12 @@ class MainActivity : AppCompatActivity() {
             )
             val claimed = root.optJSONArray("towerClaimedFloors")
             if (claimed != null) {
-                for (i in 0 until claimed.length()) s.towerClaimedFloors.add(claimed.getInt(i))
+                for (i in 0 until claimed.length()) {
+                    s.towerClaimedFloors.add(claimed.getInt(i))
+                }
             }
             val vitObj = root.optJSONObject("vitStock")
-            VitType.entries.forEach { v ->
+            VitType.values().forEach { v ->
                 s.vitStock[v] = (vitObj?.optInt(v.name, 0) ?: 0).coerceIn(0, 99)
             }
             val petsObj = root.optJSONObject("pets")
@@ -244,40 +339,4 @@ class MainActivity : AppCompatActivity() {
         pets['A'] = PetSlot('A', "dm_botamon", xNorm = 0.25f, dir = 1)
         pets['B'] = PetSlot('B', "pk_bulbasaur", xNorm = 0.75f, dir = -1, lv = 3, pwr = 7, spd = 7, def = 7, hp = 26)
     }
-}
-// Thêm trường trong MainActivity:
-private lateinit var catalog: MonsterCatalog
-
-// Trong onCreate():
-catalog = MonsterCatalog.fromAssets(this)
-
-// Trong handleCommand(cmd):
-"EVO" -> {
-    val result = catalog.applyEvolution(active)
-    petView.evoHintText = result
-    state.lastNote = result
-}
-"CAMP_VIT_NEXT" -> {
-    val all = VitType.entries
-    val nextIdx = (all.indexOf(petView.selectedCampVit) + 1) % all.size
-    petView.selectedCampVit = all[nextIdx]
-    state.lastNote = "VIT PICK: ${petView.selectedCampVit.name} (${state.vitStock[petView.selectedCampVit] ?: 0}/99)"
-}
-"CAMP_VIT_USE" -> {
-    val v = petView.selectedCampVit
-    val ok = TimeEngine.useTowerCampItem(state, active, "VIT", v)
-    val used = state.towerCampUsed.vit[v] ?: 0
-    state.lastNote = if (ok) "USED V-${v.name.first()} ($used/3)" else "VIT LIMIT/EMPTY"
-}
-"CAMP_SAVE" -> {
-    // Giữ nguyên towerFloor & campOpen để lần mở sau tiếp tục đúng chỗ
-    state.lastNote = "TOWER SAVED FL${state.towerFloor}"
-}
-"CAMP_ABANDON" -> {
-    // Về tầng 1, giữ towerClaimedFloors trong tuần để không nhận trùng thưởng
-    state.towerActive = false
-    state.towerCampOpen = false
-    state.towerFloor = 0
-    state.towerCampUsed.reset()
-    state.lastNote = "TOWER RESET (WEEK CLAIMS KEPT)"
 }
