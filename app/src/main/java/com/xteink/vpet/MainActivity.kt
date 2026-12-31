@@ -1,6 +1,7 @@
 package com.xteink.vpet
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
@@ -36,7 +37,7 @@ class MainActivity : AppCompatActivity() {
                 pet.hunger = min(100, pet.hunger + 25)
                 pet.exp += 6
                 levelUpIfNeeded(pet)
-                state.lastNote = "${activeSlot} ${pet.speciesId.uppercase()} EAT +25 HGR"
+                state.lastNote = "$activeSlot ${pet.speciesId.uppercase()} EAT +25 HGR"
                 petView.triggerActionFx("EAT", activeSlot, 700L)
             }
 
@@ -44,14 +45,14 @@ class MainActivity : AppCompatActivity() {
                 pet.poopCount = 0
                 pet.exp += 4
                 levelUpIfNeeded(pet)
-                state.lastNote = "${activeSlot} CLEANED"
+                state.lastNote = "$activeSlot CLEANED"
                 petView.triggerActionFx("CLN", activeSlot, 700L)
             }
 
             "MED" -> {
                 pet.sick = false
                 pet.injured = false
-                state.lastNote = "${activeSlot} HEALED"
+                state.lastNote = "$activeSlot HEALED"
                 petView.triggerActionFx("MED", activeSlot, 700L)
             }
 
@@ -60,7 +61,7 @@ class MainActivity : AppCompatActivity() {
                 pet.pwr += 1
                 pet.exp += 12
                 levelUpIfNeeded(pet)
-                state.lastNote = "${activeSlot} TRAIN +1 PWR"
+                state.lastNote = "$activeSlot TRAIN +1 PWR"
                 petView.triggerActionFx("TRN", activeSlot, 900L)
             }
 
@@ -76,9 +77,9 @@ class MainActivity : AppCompatActivity() {
             "SLEEP" -> {
                 pet.manualSleep = !pet.manualSleep
                 state.lastNote = if (pet.manualSleep) {
-                    "${activeSlot} SLEEPING"
+                    "$activeSlot SLEEPING"
                 } else {
-                    "${activeSlot} AWAKE"
+                    "$activeSlot AWAKE"
                 }
             }
 
@@ -245,9 +246,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enableImmersiveMode() {
+        @Suppress("DEPRECATION")
         window.statusBarColor = Color.WHITE
+        @Suppress("DEPRECATION")
         window.navigationBarColor = Color.WHITE
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let { ctrl ->
                 ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
                 ctrl.systemBarsBehavior =
