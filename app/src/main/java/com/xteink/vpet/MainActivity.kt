@@ -1,366 +1,264 @@
 package com.xteink.vpet
 
-import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import kotlin.random.Random
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import androidx.appcompat.app.AppCompatActivity
+import kotlin.math.max
+import kotlin.math.min
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var petView: PetView
-    private lateinit var catalog: MonsterCatalog
-    private lateinit var state: CareState
-
-    private val stateFile by lazy { File(filesDir, "vpet_state.json") }
-    private val handler = Handler(Looper.getMainLooper())
-    private val rng = Random.Default
-
-    private val loopRunnable = object : Runnable {
-        override fun run() {
-            val now = System.currentTimeMillis() / 1000L
-            TimeEngine.tick(state, now)
-            syncEvoHint()
-            petView.invalidate()
-            saveState()
-            handler.postDelayed(this, 5_000L)
-        }
-    }
+    private var state: CareState = CareState()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        catalog = MonsterCatalog.fromAssets(this)
-        state = loadState()
 
-        val now = System.currentTimeMillis() / 1000L
-        TimeEngine.tick(state, now)
+        ensureInitialPets(state)
 
-        petView = PetView(this) { cmd -> handleCommand(cmd) }.apply {
-            state = this@MainActivity.state
-            infoTabSlot = this@MainActivity.state.activeSlot
+        petView = PetView(this) { action ->
+            handlePetAction(action)
         }
-        syncEvoHint()
+        syncViewState()
         setContentView(petView)
+        enableImmersiveMode()
     }
 
-    override fun onResume() {
-        super.onResume()
-        val now = System.currentTimeMillis() / 1000L
-        TimeEngine.tick(state, now)
-        syncEvoHint()
-        petView.invalidate()
-        handler.removeCallbacks(loopRunnable)
-        handler.postDelayed(loopRunnable, 5_000L)
-    }
+    private fun handlePetAction(action: String) {
+        val activeSlot = state.activeSlot
+        val pet = state.pets[activeSlot] ?: return
 
-    override fun onPause() {
-        super.onPause()
-        handler.removeCallbacks(loopRunnable)
-        saveState()
-    }
-
-    private fun syncEvoHint() {
-        val active = state.pets[state.activeSlot] ?: return
-        val rule = catalog.findEligibleEvolution(active)
-        petView.evoHintText = if (rule != null) {
-            "EVO READY -> ${rule.to.uppercase()}"
-        } else {
-            val spec = catalog.get(active.speciesId)
-            val next = spec?.evolutions?.firstOrNull()
-            if (next != null) {
-                "EVO REQ: ${next.minAgeSec / 60}m LV${next.minLv} W${next.minWins}"
-            } else {
-                "EVO: MAX / NONE"
-            }
-        }
-    }
-
-    private fun handleCommand(cmd: String) {
-        val now = System.currentTimeMillis() / 1000L
-        val active = state.pets[state.activeSlot] ?: return
-        val sleeping = TimeEngine.isAutoSleepTime(now) || active.manualSleep
-
-        when (cmd) {
+        when (action) {
             "FEED" -> {
-                if (sleeping) {
-                    state.lastNote = "SLEEPING"
-                } else {
-                    active.hunger = (active.hunger + 20).coerceAtMost(100)
-                    if (rng.nextFloat() < 0.2f) {
-                        active.poopCount = (active.poopCount + 1).coerceAtMost(4)
-                    }
-                    state.lastNote = "FED -> HGR ${active.hunger}%"
-                }
+                pet.hunger = min(100, pet.hunger + 25)
+                pet.exp += 6
+                levelUpIfNeeded(pet)
+                state.lastNote = "${activeSlot} ${pet.speciesId.uppercase()} EAT +25 HGR"
+                petView.triggerActionFx("EAT", activeSlot, 700L)
             }
+
             "CLEAN" -> {
-                active.poopCount = 0
-                active.sick = false
-                state.lastNote = "CLEANED"
+                pet.poopCount = 0
+                pet.exp += 4
+                levelUpIfNeeded(pet)
+                state.lastNote = "${activeSlot} CLEANED"
+                petView.triggerActionFx("CLN", activeSlot, 700L)
             }
+
             "MED" -> {
-                active.sick = false
-                active.injured = false
-                state.lastNote = "MED OK"
+                pet.sick = false
+                pet.injured = false
+                state.lastNote = "${activeSlot} HEALED"
+                petView.triggerActionFx("MED", activeSlot, 700L)
             }
+
             "TRAIN" -> {
-                if (sleeping) {
-                    state.lastNote = "SLEEPING"
-                } else {
-                    active.trainCount += 1
-                    val ok = rng.nextFloat() < 0.72f
-                    state.lastNote = if (ok) {
-                        "TRN " + TimeEngine.grantExpAndRoll(state, active, 12, 0.58f, 0.25f, rng)
-                    } else {
-                        active.exp += 4
-                        "TRN MISS +4EXP"
-                    }
-                }
+                pet.trainCount += 1
+                pet.pwr += 1
+                pet.exp += 12
+                levelUpIfNeeded(pet)
+                state.lastNote = "${activeSlot} TRAIN +1 PWR"
+                petView.triggerActionFx("TRN", activeSlot, 900L)
             }
+
             "BATTLE" -> {
                 petView.showModeBar = !petView.showModeBar
                 state.lastNote = if (petView.showModeBar) {
-                    "SELECT: TEAM / WILD / TOWER"
+                    "SELECT VS MODE"
                 } else {
-                    "READY"
+                    "VS BAR CLOSED"
                 }
             }
-            "MODE_TEAM" -> {
+
+            "SLEEP" -> {
+                pet.manualSleep = !pet.manualSleep
+                state.lastNote = if (pet.manualSleep) {
+                    "${activeSlot} SLEEPING"
+                } else {
+                    "${activeSlot} AWAKE"
+                }
+            }
+
+            "EVO" -> {
+                val nextSpecies = nextEvolutionOf(pet.speciesId)
+                if (nextSpecies != null && pet.lv >= 5) {
+                    pet.speciesId = nextSpecies
+                    pet.pwr += 2
+                    pet.spd += 2
+                    pet.def += 2
+                    state.lastNote = "EVO -> ${nextSpecies.uppercase()}"
+                    petView.triggerActionFx("EVO", activeSlot, 900L)
+                } else {
+                    state.lastNote = "EVO NOT READY (LV5)"
+                }
+            }
+
+            "REFRESH" -> {
                 petView.showModeBar = false
-                val otherSlot = if (state.activeSlot == 'A') 'B' else 'A'
-                val other = state.pets[otherSlot]
-                if (other == null) {
-                    state.lastNote = "NO PET $otherSlot"
-                } else {
-                    val aWins = active.powerScore() + rng.nextInt(15) >= other.powerScore() + rng.nextInt(15)
-                    state.lastNote = if (aWins) {
-                        active.wins += 1
-                        "TEAM WIN " + TimeEngine.grantExpAndRoll(state, active, 10, 0.45f, 0.15f, rng)
-                    } else {
-                        "TEAM LOSE +4EXP"
-                    }
-                }
+                petView.battleBannerText = null
+                petView.battleHitFlash = false
+                petView.battleFlashSlot = null
+                state.lastNote = "UI REFRESHED"
             }
-            "MODE_WILD" -> {
+
+            "MODE_TEAM", "MODE_WILD", "MODE_TOWER" -> {
+                val targetSlot = if (activeSlot == 'A') 'B' else 'A'
+                pet.wins += 1
+                pet.exp += 15
+                state.rankPoints += 10
+                levelUpIfNeeded(pet)
                 petView.showModeBar = false
-                if (sleeping || active.injured) {
-                    state.lastNote = "CANNOT FIGHT"
-                } else {
-                    state.lastNote = TimeEngine.resolveWildBattle(state, active, rng)
-                }
+                petView.battleFlashSlot = targetSlot
+                state.lastNote = "$action WIN +10 RK"
+                petView.triggerActionFx("VS", activeSlot, 1100L)
             }
-            "MODE_TOWER" -> {
-                petView.showModeBar = false
-                if (sleeping || active.injured) {
-                    state.lastNote = "CANNOT FIGHT"
-                } else {
-                    state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
-                }
-            }
+
             "CAMP_FEED" -> {
-                val ok = TimeEngine.useTowerCampItem(state, active, "FEED")
-                state.lastNote = if (ok) {
-                    "CAMP FEED (${state.towerCampUsed.feed}/3)"
+                if (state.towerCampUsed.feed < 3) {
+                    state.towerCampUsed.feed += 1
+                    pet.hunger = min(100, pet.hunger + 25)
+                    state.lastNote = "CAMP FEED ${state.towerCampUsed.feed}/3"
+                    petView.triggerActionFx("EAT", activeSlot, 700L)
                 } else {
-                    "CAMP FEED LIMIT"
+                    state.lastNote = "CAMP FEED LIMIT 3/3"
                 }
             }
+
             "CAMP_MED" -> {
-                val ok = TimeEngine.useTowerCampItem(state, active, "MED")
-                state.lastNote = if (ok) {
-                    "CAMP MED (${state.towerCampUsed.med}/3)"
+                if (state.towerCampUsed.med < 3) {
+                    state.towerCampUsed.med += 1
+                    pet.sick = false
+                    pet.injured = false
+                    state.lastNote = "CAMP MED ${state.towerCampUsed.med}/3"
+                    petView.triggerActionFx("MED", activeSlot, 700L)
                 } else {
-                    "CAMP MED LIMIT"
+                    state.lastNote = "CAMP MED LIMIT 3/3"
                 }
             }
+
             "CAMP_VIT_NEXT" -> {
-                val all = VitType.values()
-                val nextIdx = (all.indexOf(petView.selectedCampVit) + 1) % all.size
-                petView.selectedCampVit = all[nextIdx]
-                val stock = state.vitStock[petView.selectedCampVit] ?: 0
-                state.lastNote = "VIT PICK: ${petView.selectedCampVit.name} ($stock/99)"
+                val order = VitType.entries
+                val idx = order.indexOf(petView.selectedCampVit)
+                petView.selectedCampVit = order[(idx + 1) % order.size]
+                state.lastNote = "VIT: ${petView.selectedCampVit.name}"
             }
+
             "CAMP_VIT_USE" -> {
-                val v = petView.selectedCampVit
-                val ok = TimeEngine.useTowerCampItem(state, active, "VIT", v)
-                val used = state.towerCampUsed.vit[v] ?: 0
-                state.lastNote = if (ok) {
-                    "USED V-${v.name.first()} ($used/3)"
+                val vit = petView.selectedCampVit
+                val stock = state.vitStock[vit] ?: 0
+                val used = state.towerCampUsed.vit[vit] ?: 0
+                if (stock > 0 && used < 3) {
+                    state.vitStock[vit] = stock - 1
+                    state.towerCampUsed.vit[vit] = used + 1
+                    applyVit(pet, vit)
+                    state.lastNote = "USED ${vit.name} (${used + 1}/3)"
                 } else {
-                    "VIT LIMIT/EMPTY"
+                    state.lastNote = "VIT LIMIT OR EMPTY"
                 }
             }
+
             "CAMP_NEXT" -> {
-                if (sleeping || active.injured) {
-                    state.lastNote = "CANNOT FIGHT"
-                } else {
-                    state.towerCampOpen = false
-                    state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
-                }
+                state.towerFloor += 1
+                state.towerBestFloor = max(state.towerBestFloor, state.towerFloor)
+                state.towerCampUsed.reset()
+                state.lastNote = "FLOOR ${state.towerFloor}"
             }
+
             "CAMP_SAVE" -> {
-                state.lastNote = "TOWER SAVED FL${state.towerFloor}"
+                state.towerCampOpen = false
+                state.lastNote = "CAMP SAVED"
             }
+
             "CAMP_ABANDON" -> {
                 state.towerActive = false
                 state.towerCampOpen = false
-                state.towerFloor = 0
+                state.towerFloor = 1
                 state.towerCampUsed.reset()
-                state.lastNote = "TOWER RESET (WEEK CLAIMS KEPT)"
-            }
-            "SLEEP" -> {
-                active.manualSleep = !active.manualSleep
-                state.lastNote = if (active.manualSleep) "MANUAL SLEEP" else "AWAKE"
-            }
-            "EVO" -> {
-                val result = catalog.applyEvolution(active)
-                state.lastNote = result
-            }
-            "REFRESH" -> {
-                petView.postInvalidateOnAnimation()
-                state.lastNote = "E-INK CLEARED"
+                state.lastNote = "TOWER RESET"
             }
         }
 
-        syncEvoHint()
-        saveState()
+        syncViewState()
         petView.invalidate()
     }
 
-    private fun saveState() {
-        val root = JSONObject().apply {
-            put("lastTickEpochSec", state.lastTickEpochSec)
-            put("activeSlot", state.activeSlot.toString())
-            put("rankPoints", state.rankPoints)
-            put("towerActive", state.towerActive)
-            put("towerCampOpen", state.towerCampOpen)
-            put("towerFloor", state.towerFloor)
-            put("towerBestFloor", state.towerBestFloor)
-            put("towerWeekKey", state.towerWeekKey)
-            put("lastNote", state.lastNote)
-            put("towerClaimedFloors", JSONArray(state.towerClaimedFloors.toList()))
-
-            val vitObj = JSONObject()
-            state.vitStock.forEach { (k, v) -> vitObj.put(k.name, v.coerceIn(0, 99)) }
-            put("vitStock", vitObj)
-
-            val petsObj = JSONObject()
-            state.pets.forEach { (slot, p) ->
-                petsObj.put(
-                    slot.toString(),
-                    JSONObject().apply {
-                        put("speciesId", p.speciesId)
-                        put("ageSec", p.ageSec)
-                        put("lv", p.lv)
-                        put("exp", p.exp)
-                        put("wins", p.wins)
-                        put("trainCount", p.trainCount)
-                        put("hunger", p.hunger)
-                        put("poopCount", p.poopCount)
-                        put("sick", p.sick)
-                        put("injured", p.injured)
-                        put("manualSleep", p.manualSleep)
-                        put("xNorm", p.xNorm)
-                        put("dir", p.dir)
-                        put("pwr", p.pwr)
-                        put("spd", p.spd)
-                        put("def", p.def)
-                        put("hp", p.hp)
-                        put("luc", p.luc)
-                        put("cal", p.cal)
-                    }
-                )
-            }
-            put("pets", petsObj)
+    private fun applyVit(pet: PetSlot, vit: VitType) {
+        when (vit) {
+            VitType.PWR -> pet.pwr += 2
+            VitType.SPD -> pet.spd += 2
+            VitType.DEF -> pet.def += 2
+            VitType.HP -> pet.hp += 10
+            VitType.LUC -> pet.luc += 2
+            VitType.CAL -> pet.cal += 2
         }
-        stateFile.writeText(root.toString())
     }
 
-    private fun loadState(): CareState {
-        if (!stateFile.exists()) return defaultState()
-        return runCatching {
-            val root = JSONObject(stateFile.readText())
-            val s = CareState(
-                lastTickEpochSec = root.optLong("lastTickEpochSec", 0L),
-                activeSlot = root.optString("activeSlot", "A").firstOrNull() ?: 'A',
-                rankPoints = root.optInt("rankPoints", 0),
-                towerActive = root.optBoolean("towerActive", false),
-                towerCampOpen = root.optBoolean("towerCampOpen", false),
-                towerFloor = root.optInt("towerFloor", 0),
-                towerBestFloor = root.optInt("towerBestFloor", 0),
-                towerWeekKey = root.optString("towerWeekKey", ""),
-                lastNote = root.optString("lastNote", "READY")
+    private fun levelUpIfNeeded(pet: PetSlot) {
+        while (pet.exp >= pet.needExp()) {
+            pet.exp -= pet.needExp()
+            pet.lv += 1
+            pet.hp += 5
+            pet.pwr += 1
+        }
+    }
+
+    private fun nextEvolutionOf(speciesId: String): String? = when (speciesId) {
+        "dm_botamon" -> "dm_koromon"
+        "dm_koromon" -> "dm_agumon"
+        "pk_bulbasaur" -> "pk_ivysaur"
+        "pk_ivysaur" -> "pk_venusaur"
+        "pk_pikachu" -> "pk_raichu"
+        else -> null
+    }
+
+    private fun ensureInitialPets(careState: CareState) {
+        if (!careState.pets.containsKey('A')) {
+            careState.pets['A'] = PetSlot(
+                slot = 'A',
+                speciesId = "dm_agumon",
+                xNorm = 0.34f,
+                dir = 1
             )
-            val claimed = root.optJSONArray("towerClaimedFloors")
-            if (claimed != null) {
-                for (i in 0 until claimed.length()) {
-                    s.towerClaimedFloors.add(claimed.getInt(i))
-                }
-            }
-            val vitObj = root.optJSONObject("vitStock")
-            VitType.values().forEach { v ->
-                s.vitStock[v] = (vitObj?.optInt(v.name, 0) ?: 0).coerceIn(0, 99)
-            }
-            val petsObj = root.optJSONObject("pets")
-            listOf('A', 'B').forEach { slot ->
-                val po = petsObj?.optJSONObject(slot.toString())
-                if (po != null) {
-                    s.pets[slot] = PetSlot(
-                        slot = slot,
-                        speciesId = po.optString("speciesId", if (slot == 'A') "dm_botamon" else "pk_bulbasaur"),
-                        ageSec = po.optLong("ageSec", 0L),
-                        lv = po.optInt("lv", 1),
-                        exp = po.optInt("exp", 0),
-                        wins = po.optInt("wins", 0),
-                        trainCount = po.optInt("trainCount", 0),
-                        hunger = po.optInt("hunger", 80),
-                        poopCount = po.optInt("poopCount", 0),
-                        sick = po.optBoolean("sick", false),
-                        injured = po.optBoolean("injured", false),
-                        manualSleep = po.optBoolean("manualSleep", false),
-                        xNorm = po.optDouble("xNorm", if (slot == 'A') 0.25 else 0.75).toFloat(),
-                        dir = po.optInt("dir", if (slot == 'A') 1 else -1),
-                        pwr = po.optInt("pwr", 5),
-                        spd = po.optInt("spd", 5),
-                        def = po.optInt("def", 5),
-                        hp = po.optInt("hp", 20),
-                        luc = po.optInt("luc", 3),
-                        cal = po.optInt("cal", 2)
-                    )
-                }
-            }
-            if (s.pets.size < 2) defaultState() else s
-        }.getOrElse { defaultState() }
+        }
+        if (!careState.pets.containsKey('B')) {
+            careState.pets['B'] = PetSlot(
+                slot = 'B',
+                speciesId = "pk_pikachu",
+                xNorm = 0.66f,
+                dir = -1
+            )
+        }
     }
 
-    private fun defaultState(): CareState = CareState().apply {
-        pets['A'] = PetSlot('A', "dm_botamon", xNorm = 0.25f, dir = 1)
-        pets['B'] = PetSlot('B', "pk_bulbasaur", xNorm = 0.75f, dir = -1, lv = 3, pwr = 7, spd = 7, def = 7, hp = 26)
+    private fun syncViewState() {
+        petView.state = state
+        val activePet = state.pets[state.activeSlot]
+        val nextEvo = activePet?.let { nextEvolutionOf(it.speciesId) }
+        petView.evoHintText = if (nextEvo != null) {
+            "EVO: ${nextEvo.uppercase()} (LV5)"
+        } else {
+            "EVO: MAX"
+        }
     }
-}
-when (action) {
-    "FEED", "CAMP_FEED" -> petView.triggerActionFx("EAT", state.activeSlot, 700L)
-    "CLEAN" -> petView.triggerActionFx("CLN", state.activeSlot, 700L)
-    "MED", "CAMP_MED" -> petView.triggerActionFx("MED", state.activeSlot, 700L)
-    "TRAIN" -> petView.triggerActionFx("TRN", state.activeSlot, 900L)
-    "EVO" -> petView.triggerActionFx("EVO", state.activeSlot, 900L)
-    "MODE_TEAM", "MODE_WILD", "MODE_TOWER" -> {
-        petView.battleFlashSlot = if (state.activeSlot == 'A') 'B' else 'A'
-        petView.triggerActionFx("VS", state.activeSlot, 1100L)
-    }
-}
-private fun applyActionFx(action: String) {
-    when (action) {
-        "FEED", "CAMP_FEED" -> petView.triggerActionFx("EAT", state.activeSlot, 700L)
-        "CLEAN" -> petView.triggerActionFx("CLN", state.activeSlot, 700L)
-        "MED", "CAMP_MED" -> petView.triggerActionFx("MED", state.activeSlot, 700L)
-        "TRAIN" -> petView.triggerActionFx("TRN", state.activeSlot, 900L)
-        "EVO" -> petView.triggerActionFx("EVO", state.activeSlot, 900L)
-        "MODE_TEAM", "MODE_WILD", "MODE_TOWER" -> {
-            petView.battleFlashSlot = if (state.activeSlot == 'A') 'B' else 'A'
-            petView.triggerActionFx("VS", state.activeSlot, 1100L)
+
+    private fun enableImmersiveMode() {
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            window.insetsController?.let { ctrl ->
+                ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                ctrl.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
     }
 }
