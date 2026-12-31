@@ -1,106 +1,22 @@
-[
-  {
-    "id": "botamon",
-    "name": "Botamon",
-    "stage": "BABY",
-    "power": 5,
-    "sleepTime": "20:00",
-    "evolve": ["Koromon"],
-    "evoRules": [
-      { "to": "Koromon", "minAgeMin": 10, "maxCareMistakes": 99, "minWins": 0 }
-    ],
-    "art": [
-      "........",
-      "......##",
-      "....####",
-      "...#####",
-      "..######",
-      "..###.##",
-      "..######",
-      "...#####"
+{
+  "dm_botamon": {
+    "name": "BOTAMON",
+    "source": "DM",
+    "stage": 0,
+    "baseLv": 1,
+    "baseStats": { "pwr": 4, "spd": 4, "def": 3, "hp": 18, "luc": 3, "cal": 2 },
+    "evolutions": [
+      { "to": "dm_koromon", "minAgeSec": 1800, "minLv": 2, "minWins": 0 }
     ]
   },
-  {
-    "id": "koromon",
-    "name": "Koromon",
-    "stage": "CHILD",
-    "power": 12,
-    "sleepTime": "20:00",
-    "evolve": ["Agumon", "Gabumon"],
-    "evoRules": [
-      { "to": "Agumon", "minAgeMin": 20, "maxCareMistakes": 3, "minWins": 0 },
-      { "to": "Gabumon", "minAgeMin": 20, "maxCareMistakes": 99, "minWins": 0 }
-    ],
-    "art": [
-      "..####..",
-      ".######.",
-      "########",
-      "##.##.##",
-      "########",
-      ".######.",
-      "..#..#..",
-      ".##..##."
-    ]
-  },
-  {
-    "id": "agumon",
-    "name": "Agumon",
-    "stage": "ADULT",
-    "power": 25,
-    "sleepTime": "21:00",
-    "evolve": ["Greymon"],
-    "evoRules": [
-      { "to": "Greymon", "minAgeMin": 40, "maxCareMistakes": 5, "minWins": 2 }
-    ],
-    "art": [
-      "....###.",
-      "...#####",
-      "...##.##",
-      "...#####",
-      "..######",
-      ".##.##.#",
-      "###..###",
-      ".##...##"
-    ]
-  },
-  {
-    "id": "gabumon",
-    "name": "Gabumon",
-    "stage": "ADULT",
-    "power": 24,
-    "sleepTime": "21:00",
-    "evolve": ["Greymon"],
-    "evoRules": [
-      { "to": "Greymon", "minAgeMin": 40, "maxCareMistakes": 99, "minWins": 1 }
-    ],
-    "art": [
-      "..####..",
-      ".##..##.",
-      ".######.",
-      "..#####.",
-      ".#######",
-      "##.##.##",
-      ".######.",
-      "..#..#.."
-    ]
-  },
-  {
-    "id": "greymon",
-    "name": "Greymon",
-    "stage": "PERFECT",
-    "power": 45,
-    "sleepTime": "22:00",
-    "evolve": ["Botamon"],
-    "evoRules": [],
-    "art": [
-      ".######.",
-      "##.##.##",
-      "########",
-      ".######.",
-      "########",
-      "##.##.##",
-      "###..###",
-      ".##..##."
+  "pk_bulbasaur": {
+    "name": "BULBASAUR",
+    "source": "PK",
+    "stage": 2,
+    "baseLv": 5,
+    "baseStats": { "pwr": 8, "spd": 7, "def": 8, "hp": 28, "luc": 5, "cal": 4 },
+    "evolutions": [
+      { "to": "pk_ivysaur", "minAgeSec": 86400, "minLv": 10, "minWins": 3 }
     ]
   }
-]
+}
