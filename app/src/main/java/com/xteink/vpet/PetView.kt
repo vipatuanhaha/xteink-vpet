@@ -11,9 +11,12 @@ import android.view.View
 class PetView(context: Context) : View(context) {
     private var rows: List<String> = emptyList()
     private var sleeping = false
-    private var statusText = "Botamon | Fresh | PWR 5"
+    private var sick = false
+    private var waste = 0
+    private var statusText = "Botamon | BABY | D40"
+    private var noteText = ""
     private var offsetX = 24f
-    private var offsetY = 96f
+    private var offsetY = 84f
     private var cellSize = 10f
     private var onAction: ((String) -> Unit)? = null
 
@@ -23,21 +26,29 @@ class PetView(context: Context) : View(context) {
         isAntiAlias = false
         style = Paint.Style.FILL
     }
-    private val textPaint = Paint().apply {
+    private val statusPaint = Paint().apply {
         color = Color.BLACK
-        textSize = 26f
+        textSize = 24f
         isAntiAlias = true
     }
     private val btnPaint = Paint().apply {
         color = Color.BLACK
-        textSize = 24f
+        textSize = 22f
+        isFakeBoldText = true
+        isAntiAlias = true
+    }
+    private val badgePaint = Paint().apply {
+        color = Color.BLACK
+        textSize = 26f
         isFakeBoldText = true
         isAntiAlias = true
     }
 
     private val btnFeed = RectF()
+    private val btnClean = RectF()
     private val btnSleep = RectF()
     private val btnEvolve = RectF()
+    private val btnClear = RectF()
 
     fun setOnActionListener(listener: (String) -> Unit) {
         onAction = listener
@@ -52,13 +63,19 @@ class PetView(context: Context) : View(context) {
     fun render(
         rows: List<String>,
         sleeping: Boolean,
+        sick: Boolean,
+        waste: Int,
         status: String,
+        note: String,
         posX: Float,
         posY: Float
     ) {
         this.rows = rows
         this.sleeping = sleeping
+        this.sick = sick
+        this.waste = waste
         this.statusText = status
+        this.noteText = note
         this.offsetX = posX
         this.offsetY = posY
         invalidate()
@@ -66,29 +83,38 @@ class PetView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        // Thu nhỏ pet để có khoảng trống di chuyển trên E Ink
         cellSize = (minOf(w, h) / 34f).coerceIn(7f, 18f)
 
-        // Thanh nút gọn sát đáy, không viền
-        val barH = 56f
-        val pad = 8f
+        val barH = 52f
+        val pad = 6f
         val top = h - barH - pad
         val bottom = h - pad
-        val btnW = (w - pad * 4) / 3f
+        val count = 5
+        val btnW = (w - pad * (count + 1)) / count.toFloat()
 
-        btnFeed.set(pad, top, pad + btnW, bottom)
-        btnSleep.set(pad * 2 + btnW, top, pad * 2 + btnW * 2, bottom)
-        btnEvolve.set(pad * 3 + btnW * 2, top, w - pad, bottom)
+        fun rectAt(i: Int): RectF {
+            val left = pad + i * (btnW + pad)
+            return RectF(left, top, left + btnW, bottom)
+        }
+
+        btnFeed.set(rectAt(0))
+        btnClean.set(rectAt(1))
+        btnSleep.set(rectAt(2))
+        btnEvolve.set(rectAt(3))
+        btnClear.set(rectAt(4))
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        // 1 dòng trạng thái gọn ở trên, không viền
-        canvas.drawText(statusText, 12f, 36f, textPaint)
+        // Dòng trạng thái gọn ở trên, không viền
+        canvas.drawText(statusText, 10f, 32f, statusPaint)
+        if (noteText.isNotEmpty()) {
+            canvas.drawText(noteText, 10f, 60f, statusPaint)
+        }
 
-        // Vẽ pet tại vị trí hiện tại
+        // Vẽ quái
         if (rows.isNotEmpty()) {
             rows.forEachIndexed { r, line ->
                 line.forEachIndexed { c, ch ->
@@ -105,22 +131,30 @@ class PetView(context: Context) : View(context) {
             }
         }
 
+        val (pw, _) = getPetBounds()
+        val tagX = (offsetX + pw + 8f).coerceAtMost(width - 96f)
         if (sleeping) {
-            val zPaint = Paint(btnPaint).apply { textSize = 32f }
-            val (pw, _) = getPetBounds()
-            canvas.drawText("Zzz", (offsetX + pw + 8f).coerceAtMost(width - 68f), offsetY + 28f, zPaint)
+            canvas.drawText("Zzz", tagX, offsetY + 26f, badgePaint)
+        }
+        if (sick) {
+            canvas.drawText("SICK", tagX, offsetY + 56f, badgePaint)
+        }
+        if (waste > 0) {
+            canvas.drawText("W:$waste", 12f, height - 74f, badgePaint)
         }
 
-        // Nút chữ đậm, không viền, tiết kiệm diện tích
+        // 5 nút chữ đậm sát đáy, không viền
         drawLabel(canvas, btnFeed, "FEED")
-        drawLabel(canvas, btnSleep, if (sleeping) "WAKE" else "SLEEP")
-        drawLabel(canvas, btnEvolve, "EVOLVE")
+        drawLabel(canvas, btnClean, "CLEAN")
+        drawLabel(canvas, btnSleep, if (sleeping) "WAKE" else "SLP")
+        drawLabel(canvas, btnEvolve, "EVO")
+        drawLabel(canvas, btnClear, "CLR")
     }
 
     private fun drawLabel(canvas: Canvas, rect: RectF, label: String) {
         val tw = btnPaint.measureText(label)
         val tx = rect.centerX() - tw / 2f
-        val ty = rect.centerY() + 9f
+        val ty = rect.centerY() + 8f
         canvas.drawText(label, tx, ty, btnPaint)
     }
 
@@ -130,8 +164,10 @@ class PetView(context: Context) : View(context) {
             val y = event.y
             when {
                 btnFeed.contains(x, y) -> onAction?.invoke("feed")
+                btnClean.contains(x, y) -> onAction?.invoke("clean")
                 btnSleep.contains(x, y) -> onAction?.invoke("sleep")
                 btnEvolve.contains(x, y) -> onAction?.invoke("evolve")
+                btnClear.contains(x, y) -> onAction?.invoke("clear")
                 else -> onAction?.invoke("tap")
             }
         }
