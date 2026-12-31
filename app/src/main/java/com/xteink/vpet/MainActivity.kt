@@ -1,300 +1,247 @@
 package com.xteink.vpet
 
-import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.random.Random
 
-class MainActivity : Activity() {
-    private data class EvoRule(
-        val to: String,
-        val minAgeMin: Int,
-        val maxCareMistakes: Int,
-        val minWins: Int
-    )
-
-    private data class Monster(
-        val id: String,
-        val name: String,
-        val stage: String,
-        val power: Int,
-        val sleepTime: String,
-        val art: List<String>,
-        val evolvesTo: List<String>,
-        val evoRules: List<EvoRule>
-    )
-
-    private val fallbackMonsters = listOf(
-        Monster(
-            id = "botamon",
-            name = "Botamon",
-            stage = "BABY",
-            power = 5,
-            sleepTime = "20:00",
-            art = listOf(
-                "........", "......##", "....####", "...#####",
-                "..######", "..###.##", "..######", "...#####"
-            ),
-            evolvesTo = listOf("Koromon"),
-            evoRules = listOf(EvoRule("Koromon", 0, 99, 0))
-        ),
-        Monster(
-            id = "koromon",
-            name = "Koromon",
-            stage = "CHILD",
-            power = 12,
-            sleepTime = "20:00",
-            art = listOf(
-                "..####..", ".######.", "########", "##.##.##",
-                "########", ".######.", "..#..#..", ".##..##."
-            ),
-            evolvesTo = listOf("Agumon", "Gabumon"),
-            evoRules = emptyList()
-        )
-    )
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var wanderRunnable: Runnable? = null
+class MainActivity : AppCompatActivity() {
 
     private lateinit var petView: PetView
-    private lateinit var monsters: List<Monster>
     private lateinit var state: CareState
-    private var blink = false
-    private var noteText = ""
+    private val stateFile by lazy { File(filesDir, "vpet_state.json") }
+    private val handler = Handler(Looper.getMainLooper())
+    private val rng = Random.Default
+
+    private val loopRunnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis() / 1000L
+            TimeEngine.tick(state, now)
+            petView.invalidate()
+            saveState()
+            handler.postDelayed(this, 5_000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        petView = PetView(this)
+        state = loadState()
+        val now = System.currentTimeMillis() / 1000L
+        TimeEngine.tick(state, now)
+
+        petView = PetView(this) { cmd -> handleCommand(cmd) }.apply {
+            state = this@MainActivity.state
+        }
         setContentView(petView)
-
-        monsters = loadMonsters()
-        state = CareState.load(this).let { loaded ->
-            val validId = if (monsters.any { it.id.equals(loaded.monsterId, ignoreCase = true) }) {
-                loaded.monsterId
-            } else {
-                monsters.first().id
-            }
-            loaded.copy(monsterId = validId)
-        }
-
-        petView.setOnActionListener { action -> handleAction(action) }
-
-        wanderRunnable = object : Runnable {
-            override fun run() {
-                if (!state.sleeping && !state.dead && petView.width > 0 && petView.height > 0) {
-                    val stepX = Random.nextInt(-32, 33).toFloat()
-                    val stepY = Random.nextInt(-24, 25).toFloat()
-                    state = state.copy(
-                        posX = state.posX + stepX,
-                        posY = state.posY + stepY,
-                        lastUpdateMs = System.currentTimeMillis()
-                    )
-                    blink = Random.nextInt(0, 4) == 0
-                    clampAndRender()
-                    CareState.save(this@MainActivity, state)
-                }
-                handler.postDelayed(this, 6000L)
-            }
-        }
-
-        petView.post { clampAndRender() }
     }
 
     override fun onResume() {
         super.onResume()
-        state = TimeEngine.applyElapsed(state)
-        noteText = ""
-        clampAndRender()
-        CareState.save(this, state)
-        wanderRunnable?.let {
-            handler.removeCallbacks(it)
-            handler.postDelayed(it, 6000L)
-        }
+        val now = System.currentTimeMillis() / 1000L
+        TimeEngine.tick(state, now)
+        petView.invalidate()
+        handler.removeCallbacks(loopRunnable)
+        handler.postDelayed(loopRunnable, 5_000L)
     }
 
     override fun onPause() {
-        wanderRunnable?.let { handler.removeCallbacks(it) }
-        state = state.copy(lastUpdateMs = System.currentTimeMillis())
-        CareState.save(this, state)
         super.onPause()
+        handler.removeCallbacks(loopRunnable)
+        saveState()
     }
 
-    private fun handleAction(action: String) {
-        state = TimeEngine.applyElapsed(state)
-        noteText = ""
+    private fun handleCommand(cmd: String) {
+        val now = System.currentTimeMillis() / 1000L
+        val active = state.pets[state.activeSlot] ?: return
+        val sleeping = TimeEngine.isAutoSleepTime(now) || active.manualSleep
 
-        when (action) {
-            "feed" -> {
-                val overfed = state.hunger <= 5
-                state = state.copy(
-                    hunger = (state.hunger - 20).coerceAtLeast(0),
-                    strength = state.strength + if (overfed) 0 else 1,
-                    overfeedCount = state.overfeedCount + if (overfed) 1 else 0
-                )
-                blink = false
-                noteText = if (overfed) "No qua muc" else "Da an"
+        when (cmd) {
+            "FEED" -> {
+                if (sleeping) { state.lastNote = "SLEEPING"; break }
+                active.hunger = (active.hunger + 20).coerceAtMost(100)
+                if (rng.nextFloat() < 0.2f) active.poopCount = (active.poopCount + 1).coerceAtMost(4)
+                state.lastNote = "FED -> HGR ${active.hunger}%"
             }
-
-            "clean" -> {
-                state = state.copy(
-                    waste = 0,
-                    sick = false
-                )
-                noteText = "Da ve sinh"
+            "CLEAN" -> {
+                active.poopCount = 0
+                active.sick = false
+                state.lastNote = "CLEANED"
             }
-
-            "sleep" -> {
-                val nextSleep = !state.sleeping
-                state = state.copy(sleeping = nextSleep)
-                noteText = if (nextSleep) "Dang ngu" else "Da thuc"
+            "MED" -> {
+                active.sick = false
+                active.injured = false
+                state.lastNote = "MED OK"
             }
-
-            "evolve" -> {
-                if (state.sick) {
-                    noteText = "Can CLEAN truoc khi tien hoa"
+            "TRAIN" -> {
+                if (sleeping) { state.lastNote = "SLEEPING"; break }
+                active.trainCount += 1
+                val ok = rng.nextFloat() < 0.72f
+                state.lastNote = if (ok) {
+                    "TRN " + TimeEngine.grantExpAndRoll(state, active, 12, 0.58f, 0.25f, rng)
                 } else {
-                    val current = currentMonster()
-                    val matchedRule = current.evoRules.firstOrNull { rule ->
-                        state.ageMinutes >= rule.minAgeMin &&
-                            state.careMistakes <= rule.maxCareMistakes &&
-                            state.wins >= rule.minWins
-                    }
+                    active.exp += 4
+                    "TRN MISS +4EXP"
+                }
+            }
+            "BATTLE" -> {
+                petView.showModeBar = !petView.showModeBar
+                state.lastNote = if (petView.showModeBar) "SELECT: TEAM / WILD / TOWER" else "READY"
+            }
+            "MODE_TEAM" -> {
+                petView.showModeBar = false
+                val otherSlot = if (state.activeSlot == 'A') 'B' else 'A'
+                val other = state.pets[otherSlot]
+                if (other == null) { state.lastNote = "NO PET $otherSlot"; break }
+                val aWins = active.powerScore() + rng.nextInt(15) >= other.powerScore() + rng.nextInt(15)
+                state.lastNote = if (aWins) {
+                    active.wins += 1
+                    "TEAM WIN " + TimeEngine.grantExpAndRoll(state, active, 10, 0.45f, 0.15f, rng)
+                } else {
+                    "TEAM LOSE +4EXP"
+                }
+            }
+            "MODE_WILD" -> {
+                petView.showModeBar = false
+                if (sleeping || active.injured) { state.lastNote = "CANNOT FIGHT"; break }
+                state.lastNote = TimeEngine.resolveWildBattle(state, active, rng)
+            }
+            "MODE_TOWER" -> {
+                petView.showModeBar = false
+                if (sleeping || active.injured) { state.lastNote = "CANNOT FIGHT"; break }
+                state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+            }
+            "CAMP_FEED" -> {
+                val ok = TimeEngine.useTowerCampItem(state, active, "FEED")
+                state.lastNote = if (ok) "CAMP FEED (${state.towerCampUsed.feed}/3)" else "CAMP FEED LIMIT"
+            }
+            "CAMP_MED" -> {
+                val ok = TimeEngine.useTowerCampItem(state, active, "MED")
+                state.lastNote = if (ok) "CAMP MED (${state.towerCampUsed.med}/3)" else "CAMP MED LIMIT"
+            }
+            "CAMP_NEXT" -> {
+                state.towerCampOpen = false
+                state.lastNote = TimeEngine.stepTowerFloor(state, active, now, rng)
+            }
+            "SLEEP" -> {
+                active.manualSleep = !active.manualSleep
+                state.lastNote = if (active.manualSleep) "MANUAL SLEEP" else "AWAKE"
+            }
+            "EVO" -> {
+                state.lastNote = "CHECK EVO IN INFO"
+            }
+            "REFRESH" -> {
+                // Xóa bóng mờ E Ink bằng 1 nhịp vẽ lại sạch
+                petView.postInvalidateOnAnimation()
+                state.lastNote = "E-INK CLEARED"
+            }
+        }
+        saveState()
+        petView.invalidate()
+    }
 
-                    val targetName = when {
-                        matchedRule != null -> matchedRule.to
-                        current.evolvesTo.isNotEmpty() -> {
-                            val t = current.evolvesTo[state.evoBranchCursor % current.evolvesTo.size]
-                            state = state.copy(evoBranchCursor = state.evoBranchCursor + 1)
-                            t
-                        }
-                        else -> monsters[(currentIndex() + 1) % monsters.size].id
-                    }
+    private fun saveState() {
+        val root = JSONObject().apply {
+            put("lastTickEpochSec", state.lastTickEpochSec)
+            put("activeSlot", state.activeSlot.toString())
+            put("rankPoints", state.rankPoints)
+            put("towerActive", state.towerActive)
+            put("towerCampOpen", state.towerCampOpen)
+            put("towerFloor", state.towerFloor)
+            put("towerBestFloor", state.towerBestFloor)
+            put("towerWeekKey", state.towerWeekKey)
+            put("lastNote", state.lastNote)
+            put("towerClaimedFloors", JSONArray(state.towerClaimedFloors.toList()))
 
-                    val target = monsters.firstOrNull {
-                        it.id.equals(targetName, ignoreCase = true) ||
-                            it.name.equals(targetName, ignoreCase = true)
-                    } ?: monsters[(currentIndex() + 1) % monsters.size]
+            val vitObj = JSONObject()
+            state.vitStock.forEach { (k, v) -> vitObj.put(k.name, v.coerceIn(0, 99)) }
+            put("vitStock", vitObj)
 
-                    state = state.copy(
-                        monsterId = target.id,
-                        stage = target.stage,
-                        strength = maxOf(state.strength, target.power),
-                        ageMinutes = 0,
-                        careMistakes = 0
+            val petsObj = JSONObject()
+            state.pets.forEach { (slot, p) ->
+                petsObj.put(slot.toString(), JSONObject().apply {
+                    put("speciesId", p.speciesId)
+                    put("ageSec", p.ageSec)
+                    put("lv", p.lv)
+                    put("exp", p.exp)
+                    put("wins", p.wins)
+                    put("trainCount", p.trainCount)
+                    put("hunger", p.hunger)
+                    put("poopCount", p.poopCount)
+                    put("sick", p.sick)
+                    put("injured", p.injured)
+                    put("manualSleep", p.manualSleep)
+                    put("xNorm", p.xNorm)
+                    put("dir", p.dir)
+                    put("pwr", p.pwr); put("spd", p.spd); put("def", p.def)
+                    put("hp", p.hp); put("luc", p.luc); put("cal", p.cal)
+                })
+            }
+            put("pets", petsObj)
+        }
+        stateFile.writeText(root.toString())
+    }
+
+    private fun loadState(): CareState {
+        if (!stateFile.exists()) return defaultState()
+        return runCatching {
+            val root = JSONObject(stateFile.readText())
+            val s = CareState(
+                lastTickEpochSec = root.optLong("lastTickEpochSec", 0L),
+                activeSlot = root.optString("activeSlot", "A").firstOrNull() ?: 'A',
+                rankPoints = root.optInt("rankPoints", 0),
+                towerActive = root.optBoolean("towerActive", false),
+                towerCampOpen = root.optBoolean("towerCampOpen", false),
+                towerFloor = root.optInt("towerFloor", 0),
+                towerBestFloor = root.optInt("towerBestFloor", 0),
+                towerWeekKey = root.optString("towerWeekKey", ""),
+                lastNote = root.optString("lastNote", "READY")
+            )
+            val claimed = root.optJSONArray("towerClaimedFloors")
+            if (claimed != null) {
+                for (i in 0 until claimed.length()) s.towerClaimedFloors.add(claimed.getInt(i))
+            }
+            val vitObj = root.optJSONObject("vitStock")
+            VitType.entries.forEach { v ->
+                s.vitStock[v] = (vitObj?.optInt(v.name, 0) ?: 0).coerceIn(0, 99)
+            }
+            val petsObj = root.optJSONObject("pets")
+            listOf('A', 'B').forEach { slot ->
+                val po = petsObj?.optJSONObject(slot.toString())
+                if (po != null) {
+                    s.pets[slot] = PetSlot(
+                        slot = slot,
+                        speciesId = po.optString("speciesId", if (slot == 'A') "dm_botamon" else "pk_bulbasaur"),
+                        ageSec = po.optLong("ageSec", 0L),
+                        lv = po.optInt("lv", 1),
+                        exp = po.optInt("exp", 0),
+                        wins = po.optInt("wins", 0),
+                        trainCount = po.optInt("trainCount", 0),
+                        hunger = po.optInt("hunger", 80),
+                        poopCount = po.optInt("poopCount", 0),
+                        sick = po.optBoolean("sick", false),
+                        injured = po.optBoolean("injured", false),
+                        manualSleep = po.optBoolean("manualSleep", false),
+                        xNorm = po.optDouble("xNorm", if (slot == 'A') 0.25 else 0.75).toFloat(),
+                        dir = po.optInt("dir", if (slot == 'A') 1 else -1),
+                        pwr = po.optInt("pwr", 5),
+                        spd = po.optInt("spd", 5),
+                        def = po.optInt("def", 5),
+                        hp = po.optInt("hp", 20),
+                        luc = po.optInt("luc", 3),
+                        cal = po.optInt("cal", 2)
                     )
-                    noteText = "Tien hoa -> ${target.name}"
                 }
             }
-
-            "clear" -> {
-                // Ép vẽ lại toàn bộ khung trên màn hình E Ink để xóa bóng mờ
-                petView.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-                petView.post { petView.setLayerType(android.view.View.LAYER_TYPE_NONE, null) }
-                noteText = "Da xoa bong mo"
-            }
-
-            "tap" -> {
-                blink = !blink
-                val viewW = petView.width.takeIf { it > 0 } ?: 600
-                val viewH = petView.height.takeIf { it > 0 } ?: 400
-                val (pw, ph) = petView.getPetBounds()
-                state = state.copy(
-                    posX = Random.nextFloat() * (viewW - pw - 96f).coerceAtLeast(12f) + 12f,
-                    posY = Random.nextFloat() * (viewH - ph - 140f).coerceAtLeast(72f) + 72f
-                )
-            }
-        }
-
-        clampAndRender()
-        CareState.save(this, state)
+            if (s.pets.size < 2) defaultState() else s
+        }.getOrElse { defaultState() }
     }
 
-    private fun currentIndex(): Int {
-        val i = monsters.indexOfFirst { it.id.equals(state.monsterId, ignoreCase = true) }
-        return if (i >= 0) i else 0
-    }
-
-    private fun currentMonster(): Monster = monsters[currentIndex()]
-
-    private fun clampAndRender() {
-        val viewW = petView.width.takeIf { it > 0 } ?: 600
-        val viewH = petView.height.takeIf { it > 0 } ?: 400
-        val (pw, ph) = petView.getPetBounds()
-
-        val clampedX = state.posX.coerceIn(12f, (viewW - pw - 96f).coerceAtLeast(12f))
-        val clampedY = state.posY.coerceIn(72f, (viewH - ph - 130f).coerceAtLeast(72f))
-        state = state.copy(posX = clampedX, posY = clampedY)
-
-        val m = currentMonster()
-        val rows = if (blink && m.art.size >= 4) {
-            m.art.mapIndexed { r, line -> if (r == 3) line.replace('#', '.') else line }
-        } else {
-            m.art
-        }
-
-        val sleepTag = if (state.sleeping) "SLP" else m.sleepTime
-        val status = "${m.name} | ${m.stage} | P${state.strength} | D${state.hunger} | CM${state.careMistakes} | $sleepTag"
-        petView.render(
-            rows = rows,
-            sleeping = state.sleeping,
-            sick = state.sick,
-            waste = state.waste,
-            status = status,
-            note = noteText,
-            posX = state.posX,
-            posY = state.posY
-        )
-    }
-
-    private fun loadMonsters(): List<Monster> {
-        return try {
-            val raw = assets.open("monsters.json").bufferedReader().use { it.readText() }
-            val arr = JSONArray(raw)
-            val list = mutableListOf<Monster>()
-            for (i in 0 until arr.length()) {
-                val obj: JSONObject = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "m_$i")
-                val name = obj.optString("name", id)
-                val stage = obj.optString("stage", "CHILD")
-                val power = obj.optInt("power", 10)
-                val sleepTime = obj.optString("sleepTime", "21:00")
-                val artArr = obj.optJSONArray("art") ?: continue
-                val art = (0 until artArr.length()).map { artArr.optString(it) }
-                if (art.isEmpty()) continue
-
-                val evoArr = obj.optJSONArray("evolve")
-                val evo = if (evoArr != null) {
-                    (0 until evoArr.length()).map { evoArr.optString(it) }
-                } else {
-                    emptyList()
-                }
-
-                val rulesArr = obj.optJSONArray("evoRules")
-                val rules = mutableListOf<EvoRule>()
-                if (rulesArr != null) {
-                    for (r in 0 until rulesArr.length()) {
-                        val ro = rulesArr.optJSONObject(r) ?: continue
-                        val to = ro.optString("to", "")
-                        if (to.isBlank()) continue
-                        rules.add(
-                            EvoRule(
-                                to = to,
-                                minAgeMin = ro.optInt("minAgeMin", 0),
-                                maxCareMistakes = ro.optInt("maxCareMistakes", 99),
-                                minWins = ro.optInt("minWins", 0)
-                            )
-                        )
-                    }
-                }
-
-                list.add(Monster(id, name, stage, power, sleepTime, art, evo, rules))
-            }
-            if (list.isNotEmpty()) list else fallbackMonsters
-        } catch (_: Exception) {
-            fallbackMonsters
-        }
+    private fun defaultState(): CareState = CareState().apply {
+        pets['A'] = PetSlot('A', "dm_botamon", xNorm = 0.25f, dir = 1)
+        pets['B'] = PetSlot('B', "pk_bulbasaur", xNorm = 0.75f, dir = -1, lv = 3, pwr = 7, spd = 7, def = 7, hp = 26)
     }
 }
