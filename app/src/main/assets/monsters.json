@@ -4,19 +4,55 @@
     "source": "DM",
     "stage": 0,
     "baseLv": 1,
-    "baseStats": { "pwr": 4, "spd": 4, "def": 3, "hp": 18, "luc": 3, "cal": 2 },
+    "dmSpriteKey": "botamon",
     "evolutions": [
       { "to": "dm_koromon", "minAgeSec": 1800, "minLv": 2, "minWins": 0 }
     ]
+  },
+  "dm_koromon": {
+    "name": "KOROMON",
+    "source": "DM",
+    "stage": 1,
+    "baseLv": 3,
+    "dmSpriteKey": "koromon",
+    "evolutions": [
+      { "to": "dm_agumon", "minAgeSec": 18000, "minLv": 6, "minWins": 2 }
+    ]
+  },
+  "dm_agumon": {
+    "name": "AGUMON",
+    "source": "DM",
+    "stage": 2,
+    "baseLv": 8,
+    "dmSpriteKey": "agumon",
+    "evolutions": []
   },
   "pk_bulbasaur": {
     "name": "BULBASAUR",
     "source": "PK",
     "stage": 2,
     "baseLv": 5,
-    "baseStats": { "pwr": 8, "spd": 7, "def": 8, "hp": 28, "luc": 5, "cal": 4 },
+    "dexId": 1,
     "evolutions": [
       { "to": "pk_ivysaur", "minAgeSec": 86400, "minLv": 10, "minWins": 3 }
     ]
+  },
+  "pk_ivysaur": {
+    "name": "IVYSAUR",
+    "source": "PK",
+    "stage": 3,
+    "baseLv": 12,
+    "dexId": 2,
+    "evolutions": [
+      { "to": "pk_venusaur", "minAgeSec": 259200, "minLv": 20, "minWins": 8 }
+    ]
+  },
+  "pk_venusaur": {
+    "name": "VENUSAUR",
+    "source": "PK",
+    "stage": 4,
+    "baseLv": 22,
+    "dexId": 3,
+    "evolutions": []
   }
 }
