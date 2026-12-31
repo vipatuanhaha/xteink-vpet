@@ -1,15 +1,15 @@
 package com.xteink.vpet
 
+import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlin.random.Random
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var petView: PetView
     private lateinit var catalog: MonsterCatalog
