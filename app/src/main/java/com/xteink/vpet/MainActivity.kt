@@ -245,3 +245,39 @@ class MainActivity : AppCompatActivity() {
         pets['B'] = PetSlot('B', "pk_bulbasaur", xNorm = 0.75f, dir = -1, lv = 3, pwr = 7, spd = 7, def = 7, hp = 26)
     }
 }
+// Thêm trường trong MainActivity:
+private lateinit var catalog: MonsterCatalog
+
+// Trong onCreate():
+catalog = MonsterCatalog.fromAssets(this)
+
+// Trong handleCommand(cmd):
+"EVO" -> {
+    val result = catalog.applyEvolution(active)
+    petView.evoHintText = result
+    state.lastNote = result
+}
+"CAMP_VIT_NEXT" -> {
+    val all = VitType.entries
+    val nextIdx = (all.indexOf(petView.selectedCampVit) + 1) % all.size
+    petView.selectedCampVit = all[nextIdx]
+    state.lastNote = "VIT PICK: ${petView.selectedCampVit.name} (${state.vitStock[petView.selectedCampVit] ?: 0}/99)"
+}
+"CAMP_VIT_USE" -> {
+    val v = petView.selectedCampVit
+    val ok = TimeEngine.useTowerCampItem(state, active, "VIT", v)
+    val used = state.towerCampUsed.vit[v] ?: 0
+    state.lastNote = if (ok) "USED V-${v.name.first()} ($used/3)" else "VIT LIMIT/EMPTY"
+}
+"CAMP_SAVE" -> {
+    // Giữ nguyên towerFloor & campOpen để lần mở sau tiếp tục đúng chỗ
+    state.lastNote = "TOWER SAVED FL${state.towerFloor}"
+}
+"CAMP_ABANDON" -> {
+    // Về tầng 1, giữ towerClaimedFloors trong tuần để không nhận trùng thưởng
+    state.towerActive = false
+    state.towerCampOpen = false
+    state.towerFloor = 0
+    state.towerCampUsed.reset()
+    state.lastNote = "TOWER RESET (WEEK CLAIMS KEPT)"
+}
